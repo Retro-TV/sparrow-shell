@@ -15,7 +15,7 @@ Item {
     property bool showBack: false
 
     width: parent ? parent.width : 0
-    height: 22 * head.s
+    height: Theme.settingsHeaderHeight * head.s
 
     Row {
         anchors.left: parent.left
@@ -27,10 +27,10 @@ Item {
             text: head.title
             color: Theme.subtle
             font.family: Theme.font
-            font.pixelSize: 10 * head.s
-            font.weight: Font.DemiBold
+            font.pixelSize: Theme.headingSize * head.s
+            font.weight: Theme.headingWeight
             font.capitalization: Font.AllUppercase
-            font.letterSpacing: 1.6 * head.s
+            font.letterSpacing: Theme.headingTracking * head.s
         }
     }
 

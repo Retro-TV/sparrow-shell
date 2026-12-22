@@ -149,10 +149,16 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+ignore_python_bytecode = shutil.ignore_patterns("__pycache__", "*.pyc")
+
+
 def tree_digest(path: Path) -> str:
     digest = hashlib.sha256()
     for item in sorted(path.rglob("*")):
-        rel = item.relative_to(path).as_posix().encode()
+        relative = item.relative_to(path)
+        if any(ignore_python_bytecode("", [part]) for part in relative.parts):
+            continue
+        rel = relative.as_posix().encode()
         digest.update(rel + b"\0")
         if item.is_symlink():
             digest.update(b"L" + os.readlink(item).encode())
@@ -618,7 +624,7 @@ class SparrowInstaller:
             destination.parent.mkdir(parents=True, exist_ok=True)
             stage = destination.with_name(f".{destination.name}.sparrow-stage-{os.getpid()}")
             remove_path(stage)
-            shutil.copytree(source, stage, symlinks=True)
+            shutil.copytree(source, stage, symlinks=True, ignore=ignore_python_bytecode)
             remove_path(destination)
             destination.parent.mkdir(parents=True, exist_ok=True)
             os.replace(stage, destination)

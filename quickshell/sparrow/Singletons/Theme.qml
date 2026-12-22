@@ -8,6 +8,13 @@ import Quickshell
  * recolors or adjusts Matugen roles on its own.
  */
 Singleton {
+    readonly property var tokens: ThemeManager.tokens
+    readonly property var variants: ThemeManager.variants
+    readonly property real settingsRowRadius: tokens.geometry ? tokens.geometry.settingsRowRadius : 9
+    readonly property real settingsHeaderHeight: tokens.geometry ? tokens.geometry.settingsHeaderHeight : 22
+    readonly property real headingSize: tokens.typography ? tokens.typography.heading.size : 10
+    readonly property int headingWeight: tokens.typography ? tokens.typography.heading.weight : Font.DemiBold
+    readonly property real headingTracking: tokens.typography ? tokens.typography.heading.tracking : 1.6
     readonly property color onGlow: Dyn.primary
     readonly property color verm: Dyn.primaryContainer
     readonly property color vermLit: Dyn.primary
@@ -64,7 +71,7 @@ Singleton {
     // Inter Black is the product default used by Sparrow's canonical desktop.
     // Keep a saved font choice when installed; an empty/missing preference on a
     // fresh account (or after Reset in Look) resolves to the same default.
-    readonly property string font: (Flags.uiFont.length > 0 && fontFamilies.indexOf(Flags.uiFont) >= 0) ? Flags.uiFont : "Inter Black"
+    readonly property string font: (Flags.uiFont.length > 0 && fontFamilies.indexOf(Flags.uiFont) >= 0) ? Flags.uiFont : (tokens.typography && fontFamilies.indexOf(tokens.typography.body.family) >= 0 ? tokens.typography.body.family : "Inter Black")
 
     /**
      * MPRIS trackArtists arrives as a JS array from some players and as a

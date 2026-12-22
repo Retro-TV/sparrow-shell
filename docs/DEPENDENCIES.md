@@ -58,6 +58,7 @@ theme. No additional Qt theme-control package is installed.
 | `imagemagick` | Default-profile wallpaper-search image format identification and Rishot multi-monitor stitching/metadata handling. |
 | `hyprlock` | Optional fallback only. The primary lock is Sparrow's Quickshell `WlSessionLock` + PAM flow; `sparrow-lock` invokes Hyprlock only when Sparrow lock IPC is unavailable. |
 | `gpu-screen-recorder` | Installed by the default profile for Sparrow's Recorder capture/record operation. |
+| `gpu-screen-recorder-ui` | Optional. Sparrow can stop recordings owned by GPU Screen Recorder UI when `gsr-ui-cli` is available. |
 | `slurp` | Installed by the default profile for Niri's recorder region/window selection helper. |
 | `python-gobject` + NetworkManager's `libnm` GI typelib | Required; Python GObject serves the recording-folder FileChooser and Gio defaults, and Sparrow's hotspot helper updates the NetworkManager-owned profile through libnm without placing its password in process arguments. `networkmanager` supplies `libnm`; no additional package is needed. |
 | `xdg-desktop-portal`, `xdg-desktop-portal-gtk` | Required for the tracked FileChooser route; GTK theme remains scoped to the GTK portal service. |

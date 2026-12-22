@@ -70,6 +70,14 @@ Singleton {
     onDesktopOnChanged: Flags.recordDesktop = desktopOn
 
     property bool recording: false
+    property string detectedOwner: "none"
+    property bool detectedCanStop: false
+    property int captureGeneration: 0
+    readonly property bool ownsRecorder: recProc.running && Number(recProc.processId) > 0
+    readonly property string owner: ownsRecorder ? "sparrow" : detectedOwner
+    readonly property bool externalRecording: owner === "gsr-ui" || owner === "external"
+    readonly property bool canStop: ownsRecorder || (owner === "gsr-ui" && detectedCanStop
+        && !recProc.running && !externalStopProc.running)
     property bool recorderOpen: false
     /** True while the external XDG folder chooser owns focus, so the Pill layer releases its full-screen input grab. */
     property bool folderPickerOpen: false
@@ -269,10 +277,12 @@ Singleton {
     }
 
     function stop() {
-        if (!recording)
-            return;
-        stopProc.command = ["pkill", "-SIGINT", "-f", "(^|/)gpu-screen-recorder"];
-        stopProc.running = true;
+        if (ownsRecorder) {
+            recProc.signal(2); // SIGINT finalizes the owned capture.
+        } else if (canStop) {
+            captureGeneration++;
+            externalStopProc.running = true;
+        }
     }
 
     /**
@@ -366,6 +376,7 @@ Singleton {
 
             root.currentFile = pendingFile;
             recProc.command = root.buildArgs(pendingToken, pendingFile);
+            root.captureGeneration++;
             recProc.running = true;
         }
     }
@@ -403,7 +414,16 @@ Singleton {
     }
 
     Process {
-        id: stopProc
+        id: externalStopProc
+        command: ["sh", "-c", "command -v gsr-ui-cli >/dev/null 2>&1 || exit 127; exec gsr-ui-cli stop-record"]
+        onExited: function(exitCode) {
+            if (exitCode === 0) {
+                root.detectedOwner = "none";
+                root.detectedCanStop = false;
+                root.recording = root.ownsRecorder;
+                Qt.callLater(root.refreshRecent);
+            }
+        }
     }
 
     Process {
@@ -466,24 +486,33 @@ Singleton {
      */
     Process {
         id: pollProc
-        command: ["pgrep", "-f", "(^|/)gpu-screen-recorder"]
+        property int generation: 0
+        command: ["python3", Quickshell.shellPath("scripts/gsr_recording_state.py"),
+            "--owned-pid", String(Number(recProc.processId) || 0)]
         stdout: StdioCollector {
             onStreamFinished: {
-                var running = this.text.trim().length > 0;
-                if (running !== root.recording) {
-                    root.recording = running;
-                    if (!running)
-                        Qt.callLater(root.refreshRecent);
-                }
+                if (recProc.running || pollProc.generation !== root.captureGeneration
+                        || externalStopProc.running || !this.text.trim())
+                    return;
+                const state = JSON.parse(this.text);
+                root.detectedOwner = state.owner;
+                root.detectedCanStop = state.can_stop;
+                const wasRecording = root.recording;
+                root.recording = root.externalRecording;
+                if (wasRecording && !root.recording)
+                    Qt.callLater(root.refreshRecent);
             }
         }
     }
 
     Timer {
         interval: 1000
-        running: root.recording || root.recorderOpen
+        running: !recProc.running && !externalStopProc.running
         repeat: true
-        onTriggered: if (!pollProc.running) pollProc.running = true
+        onTriggered: if (!pollProc.running) {
+            pollProc.generation = root.captureGeneration;
+            pollProc.running = true;
+        }
     }
 
     Component.onCompleted: refreshRecent()

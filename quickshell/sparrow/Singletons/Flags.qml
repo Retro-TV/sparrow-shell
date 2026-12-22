@@ -13,6 +13,7 @@ import Quickshell.Io
 Singleton {
     id: root
 
+    property string preferencesError: ""
     property bool flagsStateReady: false
     property bool flagsFileExisted: false
     property bool onboardingFileMissing: false
@@ -58,6 +59,8 @@ Singleton {
     property alias keepAwake: adapter.keepAwake
     property alias time12h: adapter.time12h
     property alias clockSeconds: adapter.clockSeconds
+    property alias visualThemeId: adapter.visualThemeId
+    property alias useThemeColors: adapter.useThemeColors
     property alias paletteMode: adapter.paletteMode
     property alias paletteVariant: adapter.paletteVariant
     property alias appearanceMode: adapter.appearanceMode
@@ -103,6 +106,10 @@ Singleton {
         id: file
         path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/sparrow-shell/flags.json"
         blockLoading: true
+        // Complete tiny preference writes before dependent helpers read them.
+        // Async writes plus watched reloads can replay an older rapid edit.
+        atomicWrites: true
+        blockWrites: true
         watchChanges: true
         printErrors: false
 
@@ -113,6 +120,8 @@ Singleton {
             root.initializeOnboardingState();
         }
         onAdapterUpdated: writeAdapter()
+        onSaved: root.preferencesError = ""
+        onSaveFailed: root.preferencesError = "Preferences could not be saved"
         onLoadFailed: function(error) {
             if (error === FileViewError.FileNotFound) {
                 root.flagsStateReady = true;
@@ -128,6 +137,8 @@ Singleton {
             property bool keepAwake: false
             property bool time12h: false
             property bool clockSeconds: false
+            property string visualThemeId: "sparrow-default"
+            property bool useThemeColors: false
             property string paletteMode: "dynamic"
             /** Matugen scheme selection: auto, tonal, content, or monochrome. */
             property string paletteVariant: "auto"

@@ -200,7 +200,7 @@ palette() {
         make_still "$pic" "$still" || return 1
         pic="$still"
     fi
-    python3 "$helper/wallcolors.py" "$pic" --source-mode "$source_mode" --style "$variant" --mode "$mode"
+    python3 "$helper/wallcolors.py" "$pic" --source-mode "$source_mode" --style "$variant" --mode "$mode" --theme-preferences "$flags_file"
 }
 list_media() {
     [[ -d "$wall_dir" ]] || return 0
@@ -297,6 +297,7 @@ case "$cmd" in
                 style="$(jq -r '.paletteVariant // "auto"' "$flags_file" 2>/dev/null || echo auto)"
                 mode="$(jq -r '.appearanceMode // (if .paletteMode == "manual" then (if .manualDark == false then "light" else "dark" end) else "auto" end)' "$flags_file" 2>/dev/null || echo auto)"
                 if [[ "$active" != "$saved" || ! -s "$palette_file" ]] \
+                        || [[ "$(jq -r '.useThemeColors // false' "$flags_file" 2>/dev/null || echo false)" == true ]] \
                         || ! jq -e --arg source "$source_mode" --arg style "$style" --arg mode "$mode" '
                             (.wallpaper_luminance | type == "number") and
                             (.recommended_lock_foreground == "light" or .recommended_lock_foreground == "dark") and

@@ -82,6 +82,12 @@ Singleton {
         toolsDetect.running = true;
     }
 
+    /** Refresh the monitor values shown by the mixer after an external DDC write. */
+    function refreshDdcMonitors() {
+        if (root.ddcutilAvailable && !ddcDetect.running)
+            ddcDetect.running = true;
+    }
+
     function setBrightness(bus, pct) {
         if (!root.ddcutilAvailable)
             return;

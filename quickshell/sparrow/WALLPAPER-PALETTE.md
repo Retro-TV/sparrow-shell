@@ -1,7 +1,13 @@
 # Sparrow color pipeline
 
-Sparrow consumes Matugen's Material 3 semantic palette rather than constructing
-its own hue ramps. Wallpaper selection and video playback remain in
+Sparrow's existing Static/Dynamic sources consume Matugen's Material 3 semantic
+palette rather than constructing hue ramps. The independent `useThemeColors`
+preference optionally selects a validated bundled authored palette instead; it
+never changes visualThemeId or the saved Static/Dynamic source/style/mode.
+Absent/false retains the stable pipeline. `theme_model.py` is the shared manifest
+validator; `wallcolors.py --theme-preferences <flags.json>` selects the palette
+inside the existing wallpaper writer lock and uses the same consumer fan-out.
+See `docs/THEME-ARCHITECTURE.md` from the repository root for the full contract. Wallpaper selection and video playback remain in
 `scripts/wallpaper.sh`; a video contributes one extracted still frame and is not
 continuously sampled.
 
@@ -79,6 +85,9 @@ color names/slots (for example GTK named colors and Kitty ANSI). Sparrow no
 longer chooses alternate image hues, rotates seeds, invents surface ramps, or
 darkens/lightens Matugen colors afterward. Legacy presentation aliases such as
 `cream` map directly to Matugen text roles.
+
+Authored theme colors bypass Matugen generation but still require every semantic
+role, GTK source preflight and the normal validated Niri color transaction.
 
 Generated files are outputs, never inputs. Niri's transaction is validated
 before the JSON palette and other consumers are replaced. Writes are atomic;

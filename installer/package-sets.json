@@ -78,7 +78,8 @@
   "required_python_modules": ["PIL.Image", "gi"],
   "polkit_agent": {"package": "lxqt-policykit", "executable": "lxqt-policykit-agent"},
   "optional": {
-    "hyprlock-fallback": ["hyprlock"]
+    "hyprlock-fallback": ["hyprlock"],
+    "external-recorder-control": ["gpu-screen-recorder-ui"]
   },
   "rishot": {
     "commit": "a87427a9083981315a080133636c38d8ca565d0e",

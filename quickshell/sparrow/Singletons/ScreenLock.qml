@@ -158,6 +158,7 @@ Singleton {
         target: "screenlock"
 
         function lock(): void { root.requestLock(""); }
+        function isSecure(): bool { return sessionLock.secure; }
         function powerOff(): void { root.requestLock("power-off"); }
         function suspend(): void { root.requestLock("suspend"); }
     }

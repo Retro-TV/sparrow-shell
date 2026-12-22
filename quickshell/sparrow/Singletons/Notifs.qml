@@ -184,8 +184,8 @@ Singleton {
     }
 
     /**
-     * The Quickshell 0.3.1 property is documented in seconds, but that release
-     * stores the raw D-Bus expire_timeout value without converting it. Keep
+     * Quickshell 0.3.1 and 0.3.2 document this property in seconds, but store
+     * the raw D-Bus expire_timeout value without converting it. Keep
      * the protocol's millisecond unit here. Honor explicit timeouts, treat 0
      * as persistent, and retain Sparrow's urgency defaults for -1.
      */

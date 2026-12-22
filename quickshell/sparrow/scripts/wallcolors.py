@@ -12,6 +12,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+import theme_model
+
 HOME = Path.home()
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "sparrow-shell"
 STATIC_SEED = "#e0563b"
@@ -430,15 +432,32 @@ def main() -> None:
     parser.add_argument("--style", default="auto")
     parser.add_argument("--mode", default="auto")
     parser.add_argument("--source-mode", choices=("static", "dynamic"), default="dynamic")
+    parser.add_argument("--theme-preferences", type=Path)
     args = parser.parse_args()
     if not args.image.is_file():
         raise SystemExit(f"wallcolors: image not found: {args.image}")
 
     style = canonical_style(args.style)
     mode = canonical_mode(args.mode)
-    roles, resolved_mode, style, mode, source_mode = run_matugen(
-        args.image, args.source_mode, style, mode,
-    )
+    selection = None
+    if args.theme_preferences is not None:
+        try:
+            preferences = theme_model.read_json(args.theme_preferences, allow_symlink=True)
+        except FileNotFoundError:
+            preferences = {}
+        except ValueError:
+            if args.theme_preferences.exists():
+                raise
+            preferences = {}
+        selection = theme_model.resolve(preferences)
+    if selection and selection["useThemeColors"]:
+        roles = selection["theme"]["palette"]["roles"]
+        resolved_mode = selection["theme"]["palette"]["mode"]
+        style, mode, source_mode = "authored", resolved_mode, "theme"
+    else:
+        roles, resolved_mode, style, mode, source_mode = run_matugen(
+            args.image, args.source_mode, style, mode,
+        )
     luminance = sample_wallpaper_luminance(args.image)
     palette = dict(roles)
     palette.update({

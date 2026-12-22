@@ -24,3 +24,5 @@ screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"
 animations {
     // Keep Niri's scrolling-layout animations at their defaults.
 }
+
+include optional=true "local.kdl"

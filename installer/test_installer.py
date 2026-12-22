@@ -97,6 +97,47 @@ class InstallerTests(unittest.TestCase):
             output=self.messages.append,
         )
 
+    def test_runtime_rerun_ignores_python_bytecode(self) -> None:
+        source = self.root / "source"
+        source.mkdir()
+        (source / "source.py").write_text("value = 1\n")
+        (source / "__pycache__").mkdir()
+        (source / "__pycache__/source.pyc").write_bytes(b"generated")
+        (source / "stray.pyc").write_bytes(b"generated")
+        runtime = self.paths.config / "quickshell/sparrow"
+        installer = self.installer()
+        self.assertTrue(installer.write_tree(runtime, source, role="runtime"))
+        self.assertEqual(list(runtime.iterdir()), [runtime / "source.py"])
+        (runtime / "__pycache__").mkdir()
+        (runtime / "__pycache__/source.pyc").write_bytes(b"regenerated")
+        (runtime / "stray.pyc").write_bytes(b"regenerated")
+        self.assertEqual(tree_digest(runtime), tree_digest(source))
+        installer._save_manifest()
+        rerun = self.installer(confirm=lambda *args: self.fail(f"unexpected prompt: {args}"))
+        self.assertTrue(rerun.write_tree(runtime, source, role="runtime"))
+        self.assertNotIn(str(runtime), rerun.changed)
+        (source / "source.py").write_text("value = 2\n")
+        self.assertTrue(rerun.write_tree(runtime, source, role="runtime"))
+        self.assertEqual((runtime / "source.py").read_text(), "value = 2\n")
+        self.assertEqual(list(runtime.iterdir()), [runtime / "source.py"])
+
+    @unittest.skipUnless(shutil.which("niri"), "Niri is required")
+    def test_optional_local_niri_include(self) -> None:
+        fixture = self.root / "niri-fixture"
+        shutil.copytree(REPO / "niri", fixture)
+        root = fixture / "config.kdl"
+        self.assertTrue(root.read_text().rstrip().endswith('include optional=true "local.kdl"'))
+        for with_local in (False, True):
+            with self.subTest(with_local=with_local):
+                if with_local:
+                    (fixture / "local.kdl").write_text('include "local-extra.kdl"\n')
+                    (fixture / "local-extra.kdl").write_text(
+                        'binds {\n    Super+Shift+Escape { spawn "true"; }\n}\n'
+                    )
+                result = subprocess.run(["niri", "validate", "-c", str(root)],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_role_launcher_is_manifest_deployed_to_user_path_executable(self) -> None:
         installer = self.installer()
         matching = [(entry, source, destination) for entry, source, destination in installer._source_entries()

@@ -213,6 +213,7 @@ seeded with development-host contents.
 | video still and mpvpaper bookkeeping/logs | `$XDG_STATE_HOME/sparrow-shell/{wallpaper-still.png,mpvpaper-*.pid,mpvpaper-*.log}` | wallpaper scripts | Runtime/cache/process state |
 | migration/config transaction journals/backup | `$XDG_STATE_HOME/sparrow-shell/niri-config-transactions/`, `backups/` | Niri transaction helper | Runtime recovery state, never copy |
 | display/config overrides | `~/.config/niri/sparrow/{display-outputs,display-binds,user-binds,user-input}.kdl` | Display, Keybinds, Input | Machine/user preferences; preserve and validate |
+| local Niri overrides | `~/.config/niri/local.kdl` | User | Optional final root include. Preserve existing local includes and bindings here before approving replacement of a customized Niri root. Keep referenced fragments in place. |
 | generated Matugen palette | `$XDG_CACHE_HOME/sparrow-shell/palette.json` | `wallcolors.py` | Generated, contains current wallpaper-derived palette/luminance |
 | generated Niri colors | `~/.config/niri/sparrow/generated-colors.kdl` | Matugen + transaction helper | Generated; do not include a machine's current values as portable default |
 | Kitty palette | `~/.config/kitty/sparrow-colors.conf` | `wallcolors.py` | Generated; optional include is quiet before first generation |
@@ -316,7 +317,7 @@ Rishot is installed from the pinned upstream source by default. An existing
 explicit cursor choice is preserved. Optional app extras may be declined without
 removing the required terminal, file-manager, and GTK defaults.
 
-Keep adaptive extras as a compact optional list: Hyprlock fallback. Hardware-
+Optional capabilities include Hyprlock fallback and control of GPU Screen Recorder UI recordings when `gsr-ui-cli` is available. Hardware-
 specific controls still gate on detected capabilities; their default-installed
 utilities do not imply that a device-specific control is available.
 

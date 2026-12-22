@@ -774,7 +774,8 @@ PillSurface {
                     anchors.left: parent.left
                     anchors.leftMargin: root.counting ? 46 * root.s : 47 * root.s
                     anchors.verticalCenter: parent.verticalCenter
-                    text: ScreenRec.recording ? "Stop recording"
+                    text: ScreenRec.recording
+                        ? (ScreenRec.canStop ? "Stop recording" : "Recording by another app")
                         : (root.counting ? "Starting…" : "Start recording")
                     color: Theme.cream
                     font.family: Theme.font
@@ -796,6 +797,7 @@ PillSurface {
 
                 MouseArea {
                     anchors.fill: parent
+                    enabled: !ScreenRec.recording || ScreenRec.canStop
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.press()
                 }

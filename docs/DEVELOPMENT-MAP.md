@@ -33,6 +33,7 @@ Tracked configuration and scripts integrate the remaining desktop services;
 | --- | --- |
 | Shell startup and composition | `quickshell/sparrow/shell.qml` |
 | Pill behavior and per-display settings | `quickshell/sparrow/Pill.qml`, `PillSettings.qml`, `PillSurface.qml`, `Singletons/Flags.qml` |
+| Universal theme foundation | `Singletons/ThemeManager.qml`, `scripts/theme_model.py`, `themes/`, [`THEME-ARCHITECTURE.md`](THEME-ARCHITECTURE.md), [`THEME-DESIGN-CONTRACTS.md`](THEME-DESIGN-CONTRACTS.md), and [`THEME-BASELINE.md`](THEME-BASELINE.md). |
 | General settings and appearance | `Settings.qml`, `Appearance.qml`, `Look.qml`, `Singletons/Theme.qml`, `Singletons/Flags.qml` |
 | Runtime state and ownership | `quickshell/sparrow/Singletons/Flags.qml` and [`PORTABILITY-ARCHITECTURE.md#current-runtime-and-ownership`](PORTABILITY-ARCHITECTURE.md#current-runtime-and-ownership) for state/cache ownership. |
 | Wallpaper library, applying wallpapers, and output mapping | `Wallpaper.qml`, `Singletons/Walls.qml`, `scripts/wallpaper.sh`, `scripts/wallpaper-thumbs.sh` |

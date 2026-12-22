@@ -122,7 +122,11 @@ Singleton {
             + "[ -z \"$tp\" ] && for h in /sys/class/hwmon/hwmon*; do [ -r \"$h/temp1_input\" ] && { tp=\"$h/temp1_input\"; break; }; done; "
             + "echo \"TEMP $tp\"; "
             + "if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then echo 'GPU nvidia'; "
-            + "else for d in /sys/class/drm/card*/device; do [ -r \"$d/vendor\" ] || continue; [ \"$(cat \"$d/vendor\")\" = 0x1002 ] && [ -r \"$d/gpu_busy_percent\" ] && { v=0; [ -r \"$d/mem_info_vram_total\" ] && v=1; echo \"GPU amd $d $v\"; exit; }; done; "
+            + "else best=''; best_bytes=-1; for d in /sys/class/drm/card*/device; do "
+            + "[ -r \"$d/vendor\" ] && [ \"$(cat \"$d/vendor\")\" = 0x1002 ] && [ -r \"$d/gpu_busy_percent\" ] || continue; "
+            + "bytes=$(cat \"$d/mem_info_vram_total\" 2>/dev/null) || bytes=0; case \"$bytes\" in ''|*[!0-9]*) bytes=0;; esac; "
+            + "if [ \"$bytes\" -gt \"$best_bytes\" ]; then best=$d; best_bytes=$bytes; fi; done; "
+            + "if [ -n \"$best\" ]; then v=0; [ -r \"$best/mem_info_vram_total\" ] && v=1; echo \"GPU amd $best $v\"; exit; fi; "
             + "for d in /sys/class/drm/card*/device; do [ -r \"$d/vendor\" ] || continue; [ \"$(cat \"$d/vendor\")\" = 0x8086 ] || continue; case \"$(readlink \"$d/driver\")\" in */i915|*/xe) echo \"GPU intel $d $(basename \"$(readlink -f \"$d\")\")\"; exit;; esac; done; fi"]
         stdout: StdioCollector {
             onStreamFinished: {

@@ -1,8 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import Quickshell
-import Quickshell.Io
 import "Singletons"
 
 /** Sparrow's clock, palette source, dynamic palette and UI preferences. */
@@ -49,11 +47,13 @@ SettingsSurface {
     function applyPaletteStyle(variant) {
         Flags.paletteVariant = canonicalPaletteStyle(variant || Flags.paletteVariant);
         if (Flags.paletteMode === "dynamic")
-            applyTimer.restart();
+            ThemeManager.recolor();
     }
 
     function buildRows() {
         var result = [
+            { item: themeRow, kind: "seg", vals: ThemeManager.options.map(function(item) { return item.value; }), get: function () { return ThemeManager.activeId; }, set: function (v) { ThemeManager.selectTheme(v); } },
+            { item: themeColorsRow, kind: "toggle", get: function () { return Flags.useThemeColors; }, set: function (v) { ThemeManager.setUseThemeColors(v); } },
             { item: timeRow, kind: "seg", vals: [false, true], get: function () { return Flags.time12h; }, set: function (v) { Flags.time12h = v; } },
             { item: secRow, kind: "toggle", get: function () { return Flags.clockSeconds; }, set: function (v) { Flags.clockSeconds = v; } },
             { item: vizRow, kind: "toggle", get: function () { return Flags.musicViz; }, set: function (v) { if (v !== Flags.musicViz) Cava.toggle(); } },
@@ -76,31 +76,15 @@ SettingsSurface {
 
     function applyPaletteSource(v) {
         Flags.paletteMode = v;
-        applyTimer.restart();
+        ThemeManager.recolor();
     }
 
     function applyAppearanceMode(v) {
         Flags.appearanceMode = v;
-        applyTimer.restart();
+        ThemeManager.recolor();
     }
 
     rows: buildRows()
-
-    Timer {
-        id: applyTimer
-        interval: 260
-        repeat: false
-        onTriggered: {
-            dynamicProc.exec(["bash", Quickshell.shellPath("scripts/wallpaper.sh"), "recolor"]);
-        }
-    }
-
-    Process {
-        id: dynamicProc
-        stderr: StdioCollector {
-            onStreamFinished: if (this.text.trim().length > 0) console.warn(this.text.trim())
-        }
-    }
 
     Column {
         id: content
@@ -116,6 +100,32 @@ SettingsSurface {
         }
 
         Item { width: 1; height: 12 * root.s }
+
+        SettingsRow {
+            id: themeRow
+            surface: root
+            name: "Visual theme"
+            icon: "sparkles"
+            sub: ThemeManager.status
+            SettingsSeg {
+                s: root.s
+                options: ThemeManager.options
+                value: ThemeManager.activeId
+                onPicked: v => ThemeManager.selectTheme(v)
+            }
+        }
+
+        SettingsRow {
+            id: themeColorsRow
+            surface: root
+            name: "Use theme colors"
+            icon: "palette"
+            LinkToggle {
+                s: root.s
+                on: Flags.useThemeColors
+                onToggled: ThemeManager.setUseThemeColors(!Flags.useThemeColors)
+            }
+        }
 
         SettingsRow {
             id: timeRow
@@ -162,6 +172,7 @@ SettingsSurface {
             id: paletteRow
             surface: root
             name: "Colors"
+            sub: Flags.useThemeColors ? "Saved source; turn off theme colors to use" : ""
             icon: "palette"
 
             SettingsSeg {

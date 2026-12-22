@@ -759,7 +759,7 @@ Item {
     }
 
     TapHandler {
-        enabled: !pill.surfaceOpen
+        enabled: pill.mode === "rest" || pill.mode === "hover"
         gesturePolicy: TapHandler.WithinBounds
         onTapped: pill.pinned = !pill.pinned
     }

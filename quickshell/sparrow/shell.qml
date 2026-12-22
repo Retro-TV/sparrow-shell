@@ -329,6 +329,58 @@ ShellRoot {
         function system(mon: string): void { root.toggleSurface(mon, "sysmon"); }
         function wallpaper(mon: string): void { root.toggleSurface(mon, "wallpaper"); }
         function nextWallpaper(): void { Walls.next(); }
+        function setDnd(enabled: bool): bool {
+            Flags.dnd = enabled;
+            return Flags.dnd === enabled;
+        }
+        function getDnd(): bool { return Flags.dnd; }
+        function setKeepAwake(enabled: bool): bool {
+            Flags.keepAwake = enabled;
+            return Flags.keepAwake === enabled;
+        }
+        function getKeepAwake(): bool { return Flags.keepAwake; }
+        function setNightLight(enabled: bool): bool {
+            NightLight.setMode(enabled ? "on" : "off");
+            return Flags.nightLightMode === (enabled ? "on" : "off");
+        }
+        function getNightLight(): string {
+            return JSON.stringify({mode: Flags.nightLightMode, enabled: NightLight.enabled,
+                                   available: NightLight.available});
+        }
+        function refreshDdcMonitors(): bool {
+            Devices.refreshDdcMonitors();
+            return true;
+        }
+        function getDdcMonitors(): string { return JSON.stringify(Devices.ddcMonitors); }
+        function startRecording(): string {
+            if (ScreenRec.recording)
+                return "recording";
+            if (ScreenRec.counting)
+                return "countdown";
+            var monitor = root.focusedScreenName();
+            if (!monitor)
+                return "no_focused_display";
+            ScreenRec.prepareScreen(monitor);
+            return "starting";
+        }
+        function stopRecording(): string {
+            if (ScreenRec.counting) {
+                ScreenRec.cancel();
+                return "cancelled";
+            }
+            if (!ScreenRec.recording)
+                return "not_recording";
+            if (ScreenRec.externalRecording && !ScreenRec.detectedCanStop)
+                return "external_unmanaged";
+            ScreenRec.stop();
+            return "stopping";
+        }
+        function getRecordingState(): string {
+            return JSON.stringify({recording: ScreenRec.recording, counting: ScreenRec.counting,
+                                   external_recording: ScreenRec.externalRecording,
+                                   owner: ScreenRec.owner, can_stop: ScreenRec.canStop,
+                                   current_file: ScreenRec.currentFile});
+        }
         function media(mon: string): void {
             if (Players.list.length > 0)
                 root.toggleSurface(mon, "media");
@@ -410,6 +462,10 @@ ShellRoot {
             property bool edgeHovered: false
             property bool pillPointerHovered: false
             property bool hoverRevealed: false
+            readonly property bool keepHoverRevealed: edgeHovered || pill.hovered
+                || pill.hoverLatch || surfaceOpen || pill.held || pill.quickChoosing
+                || pill.mode === "toast" || pill.mode === "osd"
+                || pill.mode === "quickCount" || pill.mode === "dragOver"
 
             function syncPillHover() {
                 pill.hovered = hoverMode
@@ -421,8 +477,7 @@ ShellRoot {
                 if (!hoverMode || monFullscreen) {
                     hoverRevealed = false;
                     hideRevealTimer.stop();
-                } else if (edgeHovered || pill.hovered || pill.hoverLatch || surfaceOpen
-                        || pill.held || pill.quickChoosing) {
+                } else if (keepHoverRevealed) {
                     hideRevealTimer.stop();
                     hoverRevealed = true;
                 } else {
@@ -438,10 +493,11 @@ ShellRoot {
             Timer {
                 id: hideRevealTimer
                 interval: 180
-                onTriggered: if (!overlay.edgeHovered && !pill.hovered && !pill.hoverLatch
-                        && !overlay.surfaceOpen && !pill.held && !pill.quickChoosing)
+                onTriggered: if (!overlay.keepHoverRevealed)
                     overlay.hoverRevealed = false
             }
+
+            onKeepHoverRevealedChanged: updateHoverReveal()
 
             onHoverModeChanged: {
                 syncPillHover();
@@ -491,8 +547,8 @@ ShellRoot {
             Region {
                 id: pillRegion
                 readonly property real baseW: Math.max(pill.width, pill.targetW)
-                x: slot.x + pill.x + (pill.width - baseW) / 2
-                y: slot.y + pill.y
+                x: slot.x + pill.x + (pill.width - baseW) / 2 + pill.swipeX
+                y: slot.y + pill.y + pill.swipeY
                 width: baseW + pill.inputPadRight
                 height: Math.max(pill.height, pill.targetH)
             }
@@ -753,9 +809,6 @@ ShellRoot {
                     if (pill.quickChoosing)
                         focusScope.forceActiveFocus();
                 }
-                function onHoverLatchChanged() { overlay.updateHoverReveal(); }
-                function onHeldChanged() { overlay.updateHoverReveal(); }
-                function onPinnedChanged() { overlay.updateHoverReveal(); }
                 function onWallpaperSearchingChanged() {
                     if (!pill.wallpaperSearching && overlay.surfaceOpen)
                         focusScope.forceActiveFocus();

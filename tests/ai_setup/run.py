@@ -8,11 +8,13 @@ It never touches the desktop, real accounts or the installed Sparrow.
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tests/pill"))
@@ -120,11 +122,12 @@ PARTIAL = {"npm": True, "codex": {"present": True, "login": "in"}, "claude": {"p
            "paseo": {"cli": True, "desktop": True, "daemon": "offline", "shim": False},
            "tailscale": {"present": True, "state": "signed_out"}}
 FULL = {"npm": True, **{n: {"present": True, "login": "in"} for n in ("codex", "claude", "agy")},
-        "paseo": {"cli": True, "desktop": True, "daemon": "running", "shim": False},
+        "paseo": {"cli": True, "desktop": True, "daemon": "running", "shim": True,
+                    "command": "~/.npm-global/bin/paseo"},
         "tailscale": {"present": True, "state": "connected"}}
 SHOTS = [("choose", MISSING, 0), ("paseo-missing", MISSING, 1), ("providers-missing", MISSING, 2),
          ("providers-partial", PARTIAL, 2), ("remote-partial", PARTIAL, 3), ("review-offline", PARTIAL, 4),
-         ("review-full", FULL, 4)]
+         ("remote-ready", FULL, 3), ("review-full", FULL, 4)]
 
 RENDER = """import QtQuick
 import QtQuick.Window
@@ -151,6 +154,8 @@ ShellRoot {
         onTriggered: {
             if (test.index >= 0) {
                 const name = test.shots[test.index][0];
+                if (name === "remote-ready")
+                    console.log("PEER_TEMPLATE " + JSON.stringify(surface.peerCommand));
                 console.log("SIZE " + name + " " + frame.width + "x" + frame.height);
                 frame.grabToImage(r => r.saveToFile(Quickshell.env("SHOTS") + "/" + name + "-" + Math.round(test.zoom * 100) + ".png"));
             }
@@ -170,6 +175,31 @@ ShellRoot {
 """
 
 
+def check_peer_template(output):
+    templates = [line.split("PEER_TEMPLATE ", 1)[1] for line in output.splitlines()
+                 if "PEER_TEMPLATE " in line]
+    check(len(templates) == 1, "ready Remote page exposes one peer template")
+    if len(templates) != 1:
+        return
+    command = shlex.split(json.loads(templates[0]))
+    check(command[:2] == ["python3", "-c"] and len(command) == 4, "peer template is one command")
+    if len(command) != 4:
+        return
+    with mock.patch.object(sys, "argv", command[2:]), \
+            mock.patch("builtins.input", side_effect=["ws://peer.invalid:6767", "Peer"]), \
+            mock.patch("builtins.print"), mock.patch("getpass.getpass", return_value="fixture &?"), \
+            mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run, \
+            mock.patch.dict(os.environ, {"PASEO_HOST": "never-target-this"}):
+        exec(compile(command[2], "<wizard peer template>", "exec"), {})
+    args = run.call_args.args[0]
+    check(args == [str(Path.home() / ".npm-global/bin/paseo"), "host", "add",
+                   "ws://peer.invalid:6767?password=fixture%20%26%3F", "--label=Peer"],
+          "template targets the exact CLI and encodes the hidden fixture password")
+    opts = run.call_args.kwargs
+    check("PASEO_HOST" not in opts["env"] and opts["stdout"] == opts["stderr"] == subprocess.DEVNULL,
+          "template uses local daemon and suppresses CLI output")
+
+
 def renders(tmp: Path, runtime: Path, out: Path):
     (runtime / "render.qml").write_text(RENDER.replace("SHOTS\n", json.dumps(SHOTS) + "\n", 1))
     for zoom in ("1", "1.25"):
@@ -183,7 +213,9 @@ def renders(tmp: Path, runtime: Path, out: Path):
         run = subprocess.run(["dbus-run-session", "--", "qs", "-p", str(runtime / "render.qml")],
                              env=env, capture_output=True, text=True, timeout=60)
         text = run.stdout + run.stderr
-        errors = [line for line in text.splitlines() if "Error" in line or "Unable to" in line]
+        check_peer_template(text)
+        errors = [line for line in text.splitlines() if "PEER_TEMPLATE " not in line
+                  and ("Error" in line or "Unable to" in line)]
         check(not errors, f"render at {zoom}: no QML errors {errors[:5]}")
         sizes = [line.split("SIZE ", 1)[1] for line in text.splitlines() if "SIZE " in line]
         print("  " + ", ".join(sizes))

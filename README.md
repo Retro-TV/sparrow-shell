@@ -2,204 +2,125 @@
 
 # Sparrow Shell
 
-**A small Quickshell interface and Niri-centered desktop rice, gathered into one morphing pill.**
+**Your Niri desktop, gathered into one morphing pill.**
 
-<a href="https://github.com/Retro-TV/sparrow-shell/blob/main/LICENSE"><img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-6f4bc3"></a>
-<img alt="Wayland" src="https://img.shields.io/badge/session-Wayland-6f4bc3">
-<img alt="Compositor: Niri" src="https://img.shields.io/badge/compositor-Niri-6f4bc3">
-<img alt="Shell: Quickshell" src="https://img.shields.io/badge/shell-Quickshell-6f4bc3">
+A focused Wayland desktop experience built with Quickshell. Open what you need, then let it disappear.
 
-<br><br>
+[Wayland](https://wayland.freedesktop.org/) · [Niri](https://github.com/niri-wm/niri) · [Quickshell](https://quickshell.org/) · [GPL-3.0-only](LICENSE)
 
-<img src="docs/assets/hero-desktop.webp" alt="Sparrow's Saturn desktop with the compact resting clock pill at the top" width="100%">
+[Install](#install) · [Explore the desktop](#the-desktop) · [Optional AI setup](#optional-ai-setup) · [Shortcuts](#shortcuts) · [Update](#update-and-restore)
+
+<img src="docs/assets/v2/hero.webp" alt="Sparrow's expanded pill over a real Niri desktop with normal Kitty, Thunar and an image viewer" width="100%">
+
+<sub>Real desktop capture using a sample workspace. Personal sidebar details are hidden.</sub>
 
 </div>
 
+## The desktop
+
+Sparrow is a complete, coordinated Niri rice rather than another desktop environment. Niri manages windows, monitors and workspaces; Sparrow brings together the controls you need most in a single adaptive surface.
+
+<p align="center">
+  <img src="docs/assets/v2/motion.webp" alt="Real recording of the pill transitioning between its compact state and daily controls" width="82%"><br>
+  <sub>Actual motion captured from the running shell. <a href="docs/assets/v2/motion.mp4">60 FPS video</a>.</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/v2/launcher.webp" alt="App and command launcher"><br><b>Find anything</b><br><sub>Apps, open windows, settings, timers and clipboard in one keyboard-friendly launcher.</sub></td>
+    <td width="50%" valign="top"><img src="docs/assets/v2/agents.webp" alt="Optional agent panel showing illustrative running tasks and remaining subscription usage"><br><b>Keep track of agents</b><br><sub>Optional cross-device activity, exact chat links and subscription usage. Illustrative task and quota data.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/v2/mixer.webp" alt="Brightness and audio mixer"><br><b>Control your devices</b><br><sub>Display brightness, audio devices and individual app volumes.</sub></td>
+    <td width="50%" valign="top"><img src="docs/assets/v2/calendar.webp" alt="Calendar and weather"><br><b>Daily essentials</b><br><sub>Calendar, weather, notifications, media and session controls.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/v2/appearance.webp" alt="Sparrow appearance controls"><br><b>Make it yours</b><br><sub>Dynamic wallpaper palettes, light/dark mode, typography and motion.</sub></td>
+    <td width="50%" valign="top"><img src="docs/assets/v2/display.webp" alt="Niri display configuration"><br><b>Arrange your workspace</b><br><sub>Display settings, scaling, refresh rates, per-display pill layout and Niri preferences.</sub></td>
+  </tr>
+</table>
+
+**[Explore the full screenshot gallery →](docs/SHOWCASE.md)** — desktop layouts, every main control surface, recording tools, setup, and more.
+
 ## Install
 
-Tested on a **fresh CachyOS installation**. Sparrow is intended for Arch-based
-systems, but other distributions and package combinations have not had the same
-bare-metal test. The installer uses pacman and does not install an AUR helper;
-on systems where `mpvpaper` is not available from configured pacman
-repositories, install it through your reviewed package workflow before running
-Sparrow.
-
-If Git is not already installed:
+Tested on a **fresh CachyOS installation**. Intended for Arch-based systems with `pacman`; other distributions and package combinations remain unverified. If `mpvpaper` is unavailable from your configured repositories, install it through your reviewed package workflow first. Sparrow does not install an AUR helper.
 
 ```sh
 sudo pacman -S --needed git
-```
-
-Then clone and run the installer as your normal user:
-
-```sh
 git clone https://github.com/Retro-TV/sparrow-shell.git
 cd sparrow-shell
 ./install.sh
 ```
 
-The installer sets up the complete default Sparrow desktop, including its
-packages, Niri integration, Quickshell runtime, theme generation, screenshot
-tool, and tested greetd/tuigreet login on a compatible clean system. It may
-request `sudo` authorization for packages and system login integration. It
-keeps backups and asks before replacing a conflicting display manager or
-meaningful existing configuration; it does not start greetd under your current
-session.
+The installer deploys the complete default desktop: packages, Niri integration, Quickshell, wallpaper-driven theming, Kitty/Fish/Starship, Thunar, screenshots through Rishot and optional greetd/tuigreet login. It keeps backups and asks before replacing conflicting display-manager or meaningful existing configuration. The optional login integration prepares tty2 for recovery; it does not start greetd under your current session.
 
-On a clean compatible install, reboot after installation to enter the new
-tuigreet login on tty1. Sign in and Sparrow starts with Niri. Existing display
-manager setups are preserved unless you explicitly choose Sparrow's login
-integration. The installer prepares tty2 as a recovery console before changing
-login-manager ownership.
+On a clean compatible installation, reboot to the tuigreet login and sign in to Niri. Existing display-manager setups remain intact unless you explicitly choose Sparrow's login integration.
+
+## What comes with Sparrow
+
+- **One morphing pill:** launcher, workspaces, calendar, media, notifications, tray, power and lock, customizable controls and per-display overrides.
+- **Desktop configuration:** Niri Look, Display, Input and Keybinds; select app roles and add custom shortcuts.
+- **Capture:** GPU Screen Recorder and replay controls, screenshots through Rishot, and screen-sharing status.
+- **Device controls:** brightness, audio mixer, Wi-Fi, Bluetooth, battery/peripheral controls, idle policy and diagnostics.
+- **Wallpaper-led appearance:** still and animated wallpapers feed a Matugen palette shared by Sparrow, Niri, Kitty and Sparrow-integrated GTK apps. GTK4/libadwaita follows the dark color-scheme preference; it does not recolor every app.
+- **Working environment:** coordinated themes, cursor/fonts, portals, Xwayland via `xwayland-satellite` for legacy apps such as Steam, and a Quickshell/PAM lockscreen (Hyprlock optional).
+
+Hardware-dependent controls appear only when the required device or backend is available.
 
 ## Optional AI setup
 
-Paseo, Codex, Claude Code, Antigravity and Tailscale are all optional, and the
-installer adds none of them. **Settings → AI Setup** shows what is ready and the
-next command for what is not. See [docs/AI-SETUP.md](docs/AI-SETUP.md).
+Sparrow does not install or sign into AI or remote-access services automatically. Open **Settings → AI Setup** to check your machine and see the next steps for Paseo, Codex, Claude Code, Antigravity and optional Tailscale.
 
-## What is Sparrow?
+<p align="center"><img src="docs/assets/v2/ai-setup.webp" alt="Optional AI setup wizard" width="475"></p>
 
-Sparrow is a Quickshell shell/interface designed around the Niri Wayland
-compositor, with a coordinated desktop configuration and installer. Niri owns
-window management, workspaces, outputs, and input; Sparrow provides the
-surfaces and controls around that session. It is a rice, not a full desktop
-environment.
+The optional agent panel brings together:
 
-The permanent interface stays intentionally small: wallpaper, applications,
-and one pill. Open a feature when you need it; the pill morphs into that
-surface instead of keeping a collection of panels and widgets on screen. The
-rule is simple: if the maintainer does not actually use something, it should
-not be there.
+- Running and waiting activity across your local Paseo daemon and connected remote devices, with explicit partial/offline states.
+- Model, short task role, and Local/Remote origin in a compact, expandable ledger.
+- Clicking an active row opens that same agent conversation in Paseo. Waiting requests are reviewed in Paseo's native permission dialog.
+- Remaining five-hour and weekly usage, where the provider supplies it, with links to installed provider apps.
 
-## What it includes
+The panel monitors Paseo-managed jobs, not standalone work chats outside Paseo. See the [AI setup guide](docs/AI-SETUP.md) for private multi-device connections and limitations. No credentials or paid subscriptions are bundled.
 
-- **One morphing pill:** app launcher, dynamic Niri workspaces, wallpaper
-  picker, calendar, media, notifications, tray, and power/session controls.
-- **Desktop controls:** Niri Look, Display, Input, and Keybind settings, plus
-  audio Mixer, device-aware brightness, Wi-Fi, Bluetooth, battery/peripherals,
-  and idle/lock controls.
-- **Capture:** screen recording through GPU Screen Recorder and screenshots
-  through Rishot, both integrated with Sparrow's shortcuts and surfaces.
-- **Wallpaper-led appearance:** still and animated wallpapers, with a generated
-  palette shared by Sparrow, Niri, Kitty, and Sparrow-integrated GTK apps.
-- **A ready-to-use desktop:** Kitty, Fish, Starship, Thunar, generated GTK
-  theming, cursor/fonts, portals, and a greetd/tuigreet login option.
-
-Legacy/X11 applications such as Steam are supported through the included
-`xwayland-satellite`; modern Niri manages it without Sparrow-specific startup
-configuration.
-
-Hardware-dependent controls appear when the required device or backend is
-available. Sparrow's primary session lock is its Quickshell/PAM lockscreen;
-Hyprlock is only an optional fallback.
-
-## In the pill
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/assets/launcher.webp" alt="Sparrow's app launcher expanded over the wallpaper"><br><sub>Launcher</sub></td>
-    <td width="50%"><img src="docs/assets/getting-started.webp" alt="Sparrow Getting Started with quick actions"><br><sub>Getting Started</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/assets/look.webp" alt="Niri window, animation and pill settings"><br><sub>Look</sub></td>
-    <td width="50%"><img src="docs/assets/appearance.webp" alt="Wallpaper-driven palette and appearance controls"><br><sub>Appearance</sub></td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="docs/assets/wallpaper-picker.webp" alt="Close view of Sparrow's wallpaper picker, with the built-in Saturn wallpaper selected" width="82%"><br>
-  <sub>Choose a still or animated wallpaper; the selected scene feeds Sparrow's palette.</sub>
-</p>
-
-## Wallpaper and theming
-
-Sparrow's wallpaper flow feeds the palette used across the shell and desktop:
-
-**Wallpaper → Matugen palette → Sparrow · Niri · Kitty · selected GTK apps**
-
-Changing wallpaper can update the palette as well. GTK3 uses Sparrow's
-user-level GTK theme setting, so other GTK3 applications may inherit the
-generated theme too. Sparrow additionally scopes `GTK_THEME=Sparrow` to
-integrated launcher and portal paths. GTK4/libadwaita follows the dark color
-scheme preference rather than being forced through `GTK_THEME`; this does not
-recolor every application or browser.
-
-Use Sparrow's Appearance and Look surfaces for the controls they expose. Niri
-user overrides and personal state are kept separate from portable defaults;
-generated palette/theme files are regenerated from their inputs. Avoid editing
-generated output by hand.
-
-## Login and shortcuts
-
-On a clean compatible installation, greetd with the stock-looking tuigreet
-starts Niri after authentication and remembers the username/session. F3 keeps
-session selection available and F12 opens power controls. Sparrow's own
-Quickshell lock is used inside the session.
-
-Common defaults:
+## Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | `Super+Space` | Launcher |
 | `Super+C` / `Super+B` | Wallpaper picker / next wallpaper |
-| `Super+T` / `Super+E` / `Super+F` | Terminal / File manager / Browser (Kitty, Sparrow Files, and Firefox by default) |
+| `Super+T` / `Super+E` / `Super+F` | Terminal / File manager / Browser |
 | `Super+O` | Niri Overview |
 | `Super+L` | Lock session |
-| `Super+Shift+S` | Screenshot with Rishot |
+| `Super+Shift+S` | Screenshot (Rishot) |
 
-In **Keybinds**, Browser, Terminal, and File manager are application roles: you
-can choose another installed app without changing its shortcut. Browser choice
-also updates the XDG default browser. You can add custom shortcuts for installed
-applications or command lines (arguments are passed without shell expansion),
-then edit or delete them; Reset restores Sparrow's default roles and bindings
-while keeping your custom shortcuts.
+In **Keybinds**, Browser, Terminal and File manager are configurable application roles. Change the app without rebinding the shortcut. Add, edit or remove your own shortcuts independently of Reset.
 
 ## Update and restore
-
-To update a clone and reapply managed files safely:
 
 ```sh
 git pull --ff-only
 ./install.sh
 ```
 
-To restore Sparrow-managed files and system integration:
+To remove Sparrow-managed files and system integration:
 
 ```sh
 ./uninstall.sh
 ```
 
-Uninstall preserves packages, personal state, generated caches, wallpapers,
-recordings, and user-edited files. If Sparrow is active, it normally leaves
-running processes until the session ends; `./uninstall.sh --stop-now` asks
-before stopping them immediately. Backups and detailed recovery behavior are
-documented in the installer inventory.
-
-## Project status
-
-The complete default install has passed a fresh bare-metal CachyOS test.
-Sparrow is still a young personal project and may evolve; compatibility beyond
-the tested CachyOS setup should be treated as unverified.
+Uninstall preserves packages, personal state, caches, personal wallpapers, recordings and user-edited files. It normally leaves running processes until the session ends; `./uninstall.sh --stop-now` asks before stopping them immediately.
 
 ## Documentation and credits
 
+- [Screenshot gallery](docs/SHOWCASE.md)
+- [AI setup](docs/AI-SETUP.md)
 - [Dependencies and package notes](docs/DEPENDENCIES.md)
-- [What the installer deploys](docs/INSTALL-INVENTORY.md)
-- [Runtime paths and configuration ownership](docs/PORTABILITY-ARCHITECTURE.md)
+- [Installer inventory](docs/INSTALL-INVENTORY.md)
+- [Configuration ownership and runtime paths](docs/PORTABILITY-ARCHITECTURE.md)
 - [Wallpaper and palette behavior](quickshell/sparrow/WALLPAPER-PALETTE.md)
 - [Third-party licenses and attribution](THIRD_PARTY.md)
 
-## Reporting a problem
+Sparrow is a young personal project tested on fresh CachyOS. For bugs, [open an issue](https://github.com/Retro-TV/sparrow-shell/issues) with your commit, distribution, Niri version, relevant display setup and logs. Remove personal paths, network names and private details before sharing.
 
-Please include the Sparrow commit (`git rev-parse --short HEAD`), distribution
-and version, Niri version (`niri --version`), the affected display/monitor
-setup for graphics issues, and relevant logs (for example,
-`journalctl --user -b -u 'quickshell*' --no-pager`). Remove personal paths,
-network names, and other private information before posting. [Open an issue](https://github.com/Retro-TV/sparrow-shell/issues).
-
-Sparrow incorporates and adapts work from Ricelin and Qylock, includes a
-Papirus-derived icon subset and the Outfit font, and installs Rishot from its
-pinned upstream source. Their respective notices and licenses are retained in
-the repository. Sparrow is licensed GPL-3.0-only except where
-[third-party notices](THIRD_PARTY.md) identify separately licensed material.
+Sparrow incorporates and adapts work from Ricelin and Qylock, includes a Papirus-derived icon subset and the Outfit font, and installs Rishot from its pinned upstream source. Licensed GPL-3.0-only except where [THIRD_PARTY.md](THIRD_PARTY.md) identifies separately licensed material.

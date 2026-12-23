@@ -88,6 +88,49 @@ PillSurface {
             : ["sudo systemctl enable --now tailscaled", up];
     }
 
+    readonly property string remoteCli: report && report.paseo.cli
+        ? (report.paseo.command || "paseo") : ""
+
+    function shellQuote(value) {
+        return "'" + value.replace(/'/g, "'\\''") + "'";
+    }
+
+    readonly property string remoteCliShell: remoteCli.startsWith("~/")
+        ? '"$HOME"/' + shellQuote(remoteCli.slice(2)) : shellQuote(remoteCli)
+
+    // Only the template goes to the clipboard. The owner enters values in a terminal.
+    readonly property string peerCommand: !remoteCli ? "" : `python3 -c '
+import getpass, os, subprocess, sys, warnings
+from urllib.parse import quote, urlsplit
+
+warnings.simplefilter("error", getpass.GetPassWarning)
+peer = input("Peer private ws:// or wss:// listener URL: ").strip()
+label = input("Peer label: ").strip()
+try:
+    url = urlsplit(peer)
+    valid = url.scheme in ("ws", "wss") and url.hostname and not any(
+        (url.username, url.password, url.query, url.fragment))
+except ValueError:
+    valid = False
+if not valid or not label or any(c.isspace() for c in peer) or "?" in peer or "#" in peer:
+    sys.exit("Enter a private listener URL without credentials or query, and a label.")
+try:
+    password = getpass.getpass("Peer daemon password: ")
+except (getpass.GetPassWarning, EOFError):
+    sys.exit("Run this in an interactive terminal for hidden password entry.")
+if not password:
+    sys.exit("A peer daemon password is required.")
+env = os.environ.copy()
+env.pop("PASEO_HOST", None)
+cli = os.path.expanduser(sys.argv[1])
+result = subprocess.run([cli, "host", "add", peer + "?password=" + quote(password, safe=""),
+                         "--label=" + label], env=env, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
+if result.returncode:
+    sys.exit("Registration failed. Check the listener address and password.")
+print("Check host ls for Online.")
+' ` + shellQuote(remoteCli)
+
     onOpenChanged: if (open) {
         copied = "";
         AiSetup.check();
@@ -387,9 +430,31 @@ PillSurface {
                         model: root.remoteSteps
                         Command {}
                     }
-                    Label { text: "Tailscale alone does not pair Paseo. Then, inside Paseo:" }
-                    Label { text: "Phone: on the host, Settings › (host) › Pair Device.\nOther computer: Settings › Add host › Remote SSH." }
-                    Label { text: "Use your own tailnet and a password or device invitation. Never bind the daemon to a public address." }
+                    Label { text: "On each computer, set its daemon password in a terminal, then open Paseo Setup and enable its private Tailscale listener." }
+                    Repeater {
+                        model: root.remoteCli ? [
+                            "env -u PASEO_HOST " + root.remoteCliShell + " daemon set-password"
+                        ] : []
+                        Command {}
+                    }
+                    Label { text: "On each computer, register every other computer. GUI Add Host alone does not update the daemon directory." }
+                    ActionButton {
+                        objectName: "copyPeerCommand"
+                        s: root.s
+                        compact: true
+                        enabled: root.peerCommand !== ""
+                        text: root.copied === root.peerCommand && enabled ? "Copied" : "Copy peer command"
+                        onClicked: root.copy(root.peerCommand)
+                    }
+                    Label { text: "Paste into a terminal. Enter the peer’s private listener URL, label and daemon password locally. Password entry is hidden. Paseo briefly receives the URI as an argument." }
+                    Repeater {
+                        model: root.remoteCli ? [
+                            "env -u PASEO_HOST " + root.remoteCliShell + " host ls --json"
+                        ] : []
+                        Command {}
+                    }
+                    Label { text: "Confirm each peer is Online. Sparrow checks up to four remote peers per snapshot. Extra or offline peers mean partial coverage." }
+                    Label { text: "Phone only: in Paseo, Settings › (host) › Pair Device." }
                     Row {
                         spacing: 4 * root.s
                         Link { text: "Tailscale ↗"; url: "https://tailscale.com/docs/install/linux" }

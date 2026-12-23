@@ -115,6 +115,6 @@ Rectangle {
         placement: "below"
         title: chip.title
         desc: chip.hint
-        show: chip.actionable && (chip.hovered || chip.activeFocus)
+        show: chip.item.tooltip !== false && chip.actionable && (chip.hovered || chip.activeFocus)
     }
 }

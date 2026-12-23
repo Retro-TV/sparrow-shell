@@ -206,7 +206,10 @@ def find_adw_gtk3_stylesheet(
         system_theme_root / "gtk-3.0" / filename,
         data_home / "themes/adw-gtk3/gtk-3.0" / filename,
     )
-    source = next((path for path in candidates if path.is_file()), None)
+    source = next(
+        (path for path in candidates if path.is_file() and (path.parent / "assets").is_dir()),
+        None,
+    )
     if source is None:
         raise FileNotFoundError(
             "adw-gtk3 GTK3 source is missing; install Arch package adw-gtk-theme"
@@ -378,6 +381,17 @@ def render_sparrow_gtk4_tweaks(source: Path, palette: dict[str, str]) -> str:
     )
 
 
+def write_sparrow_gtk3_theme(gtk_rendered: str, gtk_source: Path, data_home: Path) -> None:
+    """Materialize the Sparrow GTK3 theme and its upstream adw-gtk3 assets."""
+    import shutil
+
+    gtk_dir = data_home / "themes/Sparrow/gtk-3.0"
+    # Both GTK3 preference variants resolve to the one selected canonical palette.
+    atomic_write(gtk_dir / "gtk.css", gtk_rendered)
+    atomic_write(gtk_dir / "gtk-dark.css", gtk_rendered)
+    shutil.copytree(gtk_source.parent / "assets", gtk_dir / "assets", dirs_exist_ok=True)
+
+
 def write_sparrow_gtk4_theme(palette: dict[str, str], data_home: Path) -> None:
     """Materialize the installed adw-gtk3 GTK4 theme with Sparrow palette roles."""
     import shutil
@@ -502,10 +516,7 @@ def main() -> None:
         subprocess.run(["pkill", "-USR1", "-x", "kitty"],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
-    gtk_dir = data_home / "themes/Sparrow/gtk-3.0"
-    # Both GTK3 preference variants resolve to the one selected canonical palette.
-    atomic_write(gtk_dir / "gtk.css", gtk_rendered)
-    atomic_write(gtk_dir / "gtk-dark.css", gtk_rendered)
+    write_sparrow_gtk3_theme(gtk_rendered, gtk_source, data_home)
 
     write_sparrow_gtk4_theme(palette, data_home)
 

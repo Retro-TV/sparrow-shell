@@ -42,6 +42,17 @@ Singleton {
     property int idle: 0
     property int failed: 0
     property int unknown: 0
+    property int localRunning: 0
+    property int remoteRunning: 0
+    property bool remotePartial: false
+    /** Up to two {model, role, count} groups of running jobs; detail polls only. */
+    property var activityJobs: []
+    property int activityJobsOmitted: 0
+    property bool activityDetailsPartial: false
+    property int remoteHosts: 0
+    property bool partial: false
+    readonly property string scopeLabel: partial ? "Partial coverage"
+        : (remoteHosts > 0 ? "Local + " + remoteHosts + " remote" : "Local daemon only")
     property string error: ""
     property string permitsError: ""
     property double lastUpdated: 0
@@ -55,8 +66,17 @@ Singleton {
     property var usage: []
     property string usageError: ""
 
-    property string actionError: ""
-    readonly property bool acting: actionProc.running
+    property bool opening: false
+    property string openError: ""
+    signal chatOpened()
+
+    /** The one approval being read: {serverId, agentId, requestId, model, phase, data, seen}. */
+    property var review: null
+    /** A decision is in flight; nothing else may be sent until its helper exits. */
+    property bool responding: false
+    property bool revalidating: false
+    property int reviewSerial: 0
+
     property bool refreshQueued: false
     property int detailGeneration: 0
     property int pollGeneration: 0
@@ -69,9 +89,9 @@ Singleton {
     readonly property bool known: enabled && available && ok
     readonly property string summary: !known
         ? (polled ? "Paseo status unavailable" : "Checking Paseo…")
-        : waiting + " waiting · " + running + " running · " + idle + " idle"
+        : waiting + " waiting · " + running + " running · " + idle + " local idle · " + scopeLabel
     readonly property string badgeLabel: !enabled ? ""
-        : (known ? String(activeCount) : (polled ? "?" : "…"))
+        : (known ? (partial ? (activeCount > 0 ? activeCount + "+?" : "?") : String(activeCount)) : (polled ? "?" : "…"))
 
     /** Activity descriptor: present on the resting and hovered Pill while enabled. */
     readonly property var activityItem: enabled && !locked ? ({
@@ -84,6 +104,7 @@ Singleton {
         action: "paseo.open",
         title: summary,
         hint: "Open agent panel",
+        tooltip: false,
         ambient: true,
         peek: true
     }) : null
@@ -93,10 +114,14 @@ Singleton {
         host = "";
         agents = [];
         moreAgents = 0;
+        activityJobs = [];
+        activityJobsOmitted = 0;
+        activityDetailsPartial = false;
         permissions = [];
         morePermissions = 0;
         usageError = "";
-        actionError = "";
+        openError = "";
+        endReview();
     }
 
     function resetState() {
@@ -108,6 +133,11 @@ Singleton {
         idle = 0;
         failed = 0;
         unknown = 0;
+        localRunning = 0;
+        remoteRunning = 0;
+        remotePartial = false;
+        remoteHosts = 0;
+        partial = false;
         error = "";
         permitsError = "";
         usage = [];
@@ -201,13 +231,123 @@ Singleton {
         usage = mergeUsage(good ? (data.usage || []) : [], !good);
     }
 
-    function openAgent(agentId) {
-        if (!wantsDetail || !ok || !detailed || actionProc.running || !agentId)
+    /** One helper process per call, so a late reply can only reach its own callback. */
+    function call(args, done) {
+        const process = callComponent.createObject(root, {
+            command: ["python3", helperPath].concat(args), done: done });
+        process.running = true;
+    }
+
+    function parse(text) {
+        try {
+            return JSON.parse(text) || {};
+        } catch (err) {
+            return {};
+        }
+    }
+
+    /** Open exactly this chat; the panel closes only once the helper confirms it. */
+    function openAgent(serverId, agentId) {
+        if (!wantsDetail || !ok || !detailed || opening || !serverId || !agentId)
             return false;
-        const command = ["python3", helperPath, "open", "--agent", agentId];
-        actionError = "";
-        actionProc.command = command;
-        actionProc.running = true;
+        const generation = detailGeneration;
+        opening = true;
+        openError = "";
+        call(["open", "--server", serverId, "--agent", agentId], text => {
+            opening = false;
+            if (generation !== detailGeneration)
+                return;
+            if (parse(text).ok === true) {
+                focusApp();
+                chatOpened();
+            } else {
+                openError = "Couldn't open chat";
+            }
+        });
+        return true;
+    }
+
+    function setReview(changes) {
+        review = Object.assign({}, review, changes);
+    }
+
+    function endReview() {
+        reviewSerial++;
+        revalidating = false;
+        review = null;
+    }
+
+    function reviewArgs(command, target, requestId) {
+        const args = [command, "--server", target.serverId, "--agent", target.agentId];
+        return requestId ? args.concat(["--request", requestId]) : args;
+    }
+
+    function startReview(serverId, agentId, model, requestId, seen) {
+        if (!wantsDetail || !ok || !detailed || responding || !serverId || !agentId)
+            return false;
+        endReview();
+        openError = "";
+        const serial = reviewSerial;
+        review = { serverId: serverId, agentId: agentId, model: model || "unknown",
+            requestId: requestId || "", phase: "loading", data: null, seen: seen || [] };
+        call(reviewArgs("review", review, requestId), text => {
+            if (serial !== reviewSerial || !review)
+                return;
+            const data = parse(text);
+            if (data.ok !== true || !data.requestId || (requestId && data.requestId !== requestId))
+                setReview({ phase: "error", data: data.ok === true ? null : data });
+            else
+                setReview({ phase: "ready", requestId: data.requestId, data: data,
+                    seen: review.seen.concat([data.requestId]) });
+        });
+        return true;
+    }
+
+    /** Runs on each poll: a request that moved on or expired loses its buttons. */
+    function revalidate() {
+        if (!review || review.phase !== "ready" || revalidating)
+            return;
+        const serial = reviewSerial;
+        const old = review.data;
+        revalidating = true;
+        call(reviewArgs("review", review, old.requestId), text => {
+            if (serial !== reviewSerial || !review)
+                return;
+            revalidating = false;
+            if (review.phase !== "ready")
+                return;
+            const data = parse(text);
+            if (data.ok !== true || data.requestId !== old.requestId || data.fingerprint !== old.fingerprint)
+                setReview({ phase: "changed" });
+            else if (JSON.stringify(data) !== JSON.stringify(old))
+                setReview({ data: data });
+        });
+    }
+
+    /** Sent once and never retried; an unclear outcome is only reported. */
+    function respond(decision) {
+        if (!wantsDetail || responding || !review || review.phase !== "ready")
+            return false;
+        const data = review.data;
+        if (!data.fingerprint || (decision === "accept" ? data.canAccept !== true
+                : decision !== "deny" || data.canDeny !== true))
+            return false;
+        const serial = reviewSerial;
+        const args = reviewArgs("respond", review, data.requestId)
+            .concat(["--fingerprint", data.fingerprint, "--decision", decision]);
+        responding = true;
+        setReview({ phase: "sending" });
+        call(args, text => {
+            responding = false;
+            const sent = parse(text).ok === true;
+            refresh();
+            if (serial !== reviewSerial || !review)
+                return;
+            if (sent)
+                endReview();
+            else
+                setReview({ phase: "unconfirmed" });
+        });
         return true;
     }
 
@@ -223,6 +363,17 @@ Singleton {
         const entry = DesktopEntries.heuristicLookup("paseo");
         if (entry)
             entry.execute();
+    }
+
+    function checkReview() {
+        if (!review || review.phase === "sending")
+            return;
+        const job = activityJobs.find(j => j.serverId === review.serverId && j.agentId === review.agentId);
+        if (running + waiting === 0 || (job ? job.state !== "waiting"
+                : activityJobsOmitted === 0 && !activityDetailsPartial))
+            endReview();
+        else
+            revalidate();
     }
 
     function count(value) {
@@ -245,6 +396,11 @@ Singleton {
         idle = count(data.idle);
         failed = count(data.failed);
         unknown = count(data.unknown);
+        localRunning = count(data.localRunning ?? data.running);
+        remoteRunning = count(data.remoteRunning);
+        remotePartial = !!data.remotePartial;
+        remoteHosts = count(data.remoteHosts);
+        partial = !!data.partial;
         error = data.error ? String(data.error) : "";
         permitsError = data.permitsError ? String(data.permitsError) : "";
         if (ok)
@@ -256,27 +412,29 @@ Singleton {
             host = data.host || "";
             agents = data.agents || [];
             moreAgents = count(data.moreAgents);
+            const jobs = running + waiting > 0 && Array.isArray(data.activityJobs)
+                ? data.activityJobs.filter(j => j && (j.state === "running" || j.state === "waiting")) : [];
+            const listed = jobs.slice(0, 12).map(j => ({ model: String(j.model || "unknown"),
+                role: String(j.role || ""), origin: j.origin === "remote" ? "remote" : "local", state: j.state,
+                serverId: String(j.target?.serverId || ""), agentId: String(j.target?.agentId || "") }));
+            // Unchanged rows keep their delegates, so focus and hover survive a poll.
+            if (JSON.stringify(listed) !== JSON.stringify(activityJobs))
+                activityJobs = listed;
+            activityJobsOmitted = running + waiting > 0
+                ? count(data.activityJobsOmitted) + Math.max(0, jobs.length - 12) : 0;
+            activityDetailsPartial = !!data.activityDetailsPartial;
             permissions = data.permissions || [];
             morePermissions = count(data.morePermissions);
             usageError = data.usageError || "";
             usage = mergeUsage(data.usage || [], usageError !== "");
             detailed = true;
+            checkReview();
             if (usageCheckPending) {
                 usageCheckPending = false;
                 if (usageIsOld())
                     refreshUsage();
             }
         }
-    }
-
-    function applyAction(text) {
-        let data = null;
-        try {
-            data = JSON.parse(text);
-        } catch (err) {}
-        if (wantsDetail)
-            actionError = data && data.ok ? "" : ((data && data.error) || "unconfirmed");
-        refresh();
     }
 
     Process {
@@ -299,11 +457,26 @@ Singleton {
         }
     }
 
-    Process {
-        id: actionProc
-        running: false
-        stdout: StdioCollector {
-            onStreamFinished: root.applyAction(this.text)
+    Component {
+        id: callComponent
+
+        Process {
+            id: process
+            property var done
+            property bool finished: false
+            function finish() {
+                if (finished)
+                    return;
+                finished = true;
+                done(collector.text);
+                destroy();
+            }
+            stdout: StdioCollector {
+                id: collector
+                onStreamFinished: process.finish()
+            }
+            // Also covers a helper that never started.
+            onRunningChanged: if (!running) Qt.callLater(() => { if (process) process.finish(); })
         }
     }
 

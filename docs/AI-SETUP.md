@@ -70,17 +70,43 @@ sudo systemctl enable --now tailscaled
 sudo tailscale up
 ```
 
-Install Tailscale on the other device with the same account. Tailscale being
-connected does not mean Paseo is paired; pair inside Paseo:
+### Show agents from multiple computers
 
-- **Phone:** on the host computer, **Settings → (the host) → Pair Device**.
-- **Another computer:** there, **Settings → Add host → Remote SSH**.
+On each computer, join your own tailnet and use the installed Paseo Node CLI
+against the local daemon home that Sparrow uses. Set that daemon's password
+interactively:
 
-Use your own tailnet, keep daemon authentication (password or device
-invitation) on, and never bind the daemon to a public address. See Paseo's
-[remote access](https://paseo.sh/docs/server/remote-access) and
-[access and permissions](https://paseo.sh/docs/server/access-and-permissions)
-guides.
+```sh
+env -u PASEO_HOST paseo daemon set-password
+```
+
+Use the exact CLI path shown in AI Setup if `paseo` starts the desktop app.
+Keep the same `PASEO_HOME` as Sparrow if you use a custom daemon home. Open
+**Paseo Setup** on each computer and enable its private Tailscale listener.
+Use the private `ws://` or `wss://` listener URL shown there.
+
+On each computer, open Sparrow **AI Setup → Remote → Copy peer command**.
+Paste the template into a terminal once for **each other computer**. Enter
+that peer's private listener URL, a label, and its daemon password locally.
+The command uses hidden password entry and passes the encoded password
+briefly in a URI argument to Paseo's `host add`. The clipboard contains
+only the template. Keep the populated URI out of shell history, chat, logs,
+and Sparrow settings. Paseo manages its own saved authentication. [Paseo CLI connected hosts](https://github.com/getpaseo/paseo/blob/main/public-docs/cli.md).
+
+Confirm every peer is online on **each** computer:
+
+```sh
+env -u PASEO_HOST paseo host ls --json
+```
+
+GUI **Add Host** alone does not populate the daemon directory Sparrow reads.
+For three computers, A registers B and C, B registers A and C, and C registers
+A and B. Sparrow queries up to four remote peers per snapshot. Extra peers,
+offline peers, and failed reads produce partial coverage. Sparrow shows zero
+remote jobs only when it has a complete remote count.
+
+For phone access, use **Settings → (the host) → Pair Device** inside Paseo.
+[Remote access](https://paseo.sh/docs/server/remote-access).
 
 ## Privacy and state
 

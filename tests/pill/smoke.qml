@@ -412,7 +412,14 @@ ShellRoot {
             [900, () => {
                 requested = "";
                 const item = Activity.items.find(i => i.id === "paseo-status");
-                check(item && item.label === "3" && item.tone === "accent" && item.title === "1 waiting · 2 running · 3 idle", "Paseo badge shows counts");
+                check(item && item.label === "3" && item.tone === "accent" && item.tooltip === false
+                    && item.title === "1 waiting · 2 running · 3 local idle · Local daemon only",
+                    "Paseo badge shows counts and local scope");
+                PaseoStatus.applyPayload('{"available":true,"ok":true,"running":2,"waiting":1,"idle":3,"partial":true}');
+                const partialItem = Activity.items.find(i => i.id === "paseo-status");
+                check(partialItem && partialItem.label === "3+?"
+                    && partialItem.title === "1 waiting · 2 running · 3 local idle · Partial coverage",
+                    "Paseo badge marks incomplete counts");
                 a.performActivity(item);
                 check(requested === "agents", "Paseo badge opens the counts: " + requested);
                 a.forcePinned = false;

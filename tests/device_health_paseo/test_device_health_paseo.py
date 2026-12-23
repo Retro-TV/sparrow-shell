@@ -341,7 +341,7 @@ class TestPaseoStatusScript(unittest.TestCase):
         self.assertEqual(result["usage"][0]["windows"][0]["usedPct"], 5)
         self.assertIn(["usage", "ls"], self.calls)
         self.assertFalse(any("--refresh" in c for c in self.calls))
-        for secret in ("alice", "example.com"):
+        for secret in ("alice", "example.com", "ls /tmp"):
             self.assertNotIn(secret, json.dumps(result))
 
     def test_usage_refresh_is_one_explicit_read(self) -> None:
@@ -355,6 +355,55 @@ class TestPaseoStatusScript(unittest.TestCase):
         self.replies["usage ls"] = paseo_mod.PaseoError("timeout")
         self.assertEqual(paseo_mod.refresh_usage(), {"ok": False, "error": "timeout"})
 
+    def test_remote_counts_merge_once_without_remote_details_or_usage(self) -> None:
+        remote = {"running": 3, "waiting": 1, "remoteHosts": 2, "partial": True}
+        with mock.patch.object(paseo_mod, "remote_activity", return_value=remote) as read:
+            result = paseo_mod.snapshot(detail=True)
+        read.assert_called_once_with("/fake/paseo", self.replies["status"],
+                                     local_jobs=[("a-run", "waiting"), ("a-idle", "waiting")], local_only=False)
+        self.assertEqual((result["running"], result["waiting"]), (3, 3))
+        self.assertEqual((result["remoteHosts"], result["partial"]), (2, True))
+        self.assertEqual((result["localRunning"], result["remoteRunning"], result["remotePartial"]),
+                         (0, 3, True))
+        self.assertEqual(len(result["agents"]), 3)
+        self.assertEqual(self.calls.count(["usage", "ls"]), 1)
+
+    def test_detail_with_empty_registry_reads_local_models_only(self) -> None:
+        self.replies["host ls"] = []
+        self.permits.clear()
+        group = {"model": "GPT-5.5", "role": "build", "origin": "local", "state": "running",
+                 "target": {"serverId": "self", "agentId": "a-run"}}
+        sdk = {"activityJobs": [group], "activityJobsOmitted": 0, "activityDetailsPartial": False}
+        with mock.patch.object(paseo_mod, "remote_activity", return_value=sdk) as read:
+            detail = paseo_mod.snapshot(detail=True)
+            count = paseo_mod.snapshot()
+        read.assert_called_once_with("/fake/paseo", self.replies["status"],
+                                     local_jobs=[("a-run", "running")], local_only=True)
+        self.assertEqual(detail["activityJobs"], [group])
+        self.assertFalse(detail["activityDetailsPartial"])
+        self.assertFalse(detail["partial"])
+        self.assertNotIn("activityJobs", count)
+
+    def test_detailed_projection_accepts_configured_model_marker(self) -> None:
+        group = {"model": "Sonnet 5.6 (set)", "role": "design", "origin": "local", "state": "running",
+                 "target": {"serverId": "self", "agentId": "a-run"}}
+        detail = {"activityJobs": [group], "activityJobsOmitted": 0, "activityDetailsPartial": True}
+        self.assertEqual(paseo_mod.activity_details(detail), detail)
+
+    def test_empty_cli_registry_is_local_only_without_sdk(self) -> None:
+        self.replies["host ls"] = []
+        with mock.patch.object(paseo_mod, "remote_activity") as read:
+            result = paseo_mod.snapshot()
+        read.assert_not_called()
+        self.assertEqual(self.calls.count(["host", "ls"]), 1)
+        self.assertEqual((result["remoteHosts"], result["partial"]), (0, False))
+
+    def test_registry_failure_does_not_confirm_local_only(self) -> None:
+        self.replies["host ls"] = paseo_mod.PaseoError("timeout")
+        result = paseo_mod.snapshot()
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["partial"])
+
     def test_partial_and_total_failures_are_explicit(self) -> None:
         self.replies["permit ls"] = paseo_mod.PaseoError("timeout")
         self.assertEqual(paseo_mod.snapshot()["permitsError"], "timeout")
@@ -365,14 +414,41 @@ class TestPaseoStatusScript(unittest.TestCase):
         with mock.patch.object(paseo_mod, "find_cli", return_value=None):
             self.assertEqual(paseo_mod.snapshot()["error"], "cli_absent")
 
-    def test_open_rechecks_full_id_and_never_mutates(self) -> None:
-        for bad in ("a-id", "a-closed", "--all", ""):
-            self.assertFalse(paseo_mod.open_agent(bad, 5)["ok"], bad)
-        self.assertFalse(any(c[:2] == ["agent", "open"] for c in self.calls))
-        self.assertTrue(paseo_mod.open_agent("a-idle", 5)["ok"])
-        self.assertEqual(self.calls[-1], ["agent", "open", "a-idle"])
-        self.replies["agent open"] = {"agentId": "other", "status": "opened"}
-        self.assertEqual(paseo_mod.open_agent("a-idle", 5)["error"], "open_failed")
+    def test_open_rechecks_full_route_and_reports_handoff_only(self) -> None:
+        self.replies["status"] = {"connectedDaemon": "reachable", "ownerEndpoint": "/private/owner.sock",
+                                  "serverId": "self"}
+        self.replies["agent open"] = {"agentId": "a-idle", "serverId": "peer", "status": "opened"}
+        with mock.patch.object(paseo_mod, "run_sdk", return_value={"ok": False, "error": "gone"}) as sdk:
+            self.assertFalse(paseo_mod.target_action("open", "a-id", 5, server="peer")["ok"])
+            self.assertFalse(any(c[:2] == ["agent", "open"] for c in self.calls))
+            sdk.return_value = {"ok": True}
+            reply = paseo_mod.target_action("open", "a-idle", 5, server="peer")
+            self.assertEqual(reply, {"ok": True, "handoff": True, "guiConfirmed": False})
+            self.assertEqual(self.calls[-1], ["agent", "open", "a-idle", "--server", "peer"])
+            self.assertEqual(sdk.call_args.args[2]["action"],
+                             {"operation": "open", "serverId": "peer", "agentId": "a-idle"})
+            self.replies["agent open"]["serverId"] = "other"
+            self.assertEqual(paseo_mod.target_action("open", "a-idle", 5, server="peer")["error"],
+                             "open_failed")
+            self.assertFalse(paseo_mod.target_action("open", "--all", 5, server="peer")["ok"])
+        self.assertEqual(self.mutations(), [])
+
+    def test_review_redacts_untrusted_helper_fields_and_never_enables_decisions(self) -> None:
+        self.replies["status"] = {"connectedDaemon": "reachable", "ownerEndpoint": "/private/owner.sock",
+                                  "serverId": "self"}
+        response = {"ok": True, "requestId": "req-1", "fingerprint": "a" * 64, "tool": "private-tool",
+                    "detail": "private-input", "canAccept": True, "canDeny": True,
+                    "moreRequests": 1, "nextRequestId": "req-2"}
+        with mock.patch.object(paseo_mod, "run_sdk", return_value=response) as sdk:
+            review = paseo_mod.target_action("review", "a-idle", 5, server="peer", request="req-1")
+            self.assertFalse(review["canAccept"] or review["canDeny"])
+            self.assertEqual((review["detail"], review["nextRequestId"]), ("", "req-2"))
+            self.assertNotIn("private-", json.dumps(review))
+            sdk.return_value = None
+            self.assertEqual(paseo_mod.target_action("respond", "a-idle", 5, server="peer",
+                                                    request="req-1", fingerprint="a" * 64,
+                                                    decision="deny")["error"], "unconfirmed")
+            self.assertEqual(sdk.call_count, 2)
         self.assertEqual(self.mutations(), [])
 
     def test_mutation_commands_are_unavailable(self) -> None:
@@ -380,6 +456,267 @@ class TestPaseoStatusScript(unittest.TestCase):
             with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
                 paseo_mod.main(["act", action, "--agent", "a-idle"])
         self.assertEqual(self.calls, [])
+
+
+class TestPaseoHostActivity(unittest.TestCase):
+    def test_missing_node_owner_socket_or_sdk_is_partial(self) -> None:
+        status = {"connectedDaemon": "reachable", "ownerEndpoint": "/private/owner.sock",
+                  "serverId": "local"}
+        fallback = {"running": 0, "waiting": 0, "remoteHosts": 0, "partial": True}
+        with mock.patch.object(paseo_mod.shutil, "which", return_value=None):
+            self.assertEqual(paseo_mod.remote_activity("/fake/paseo", status), fallback)
+        with mock.patch.object(paseo_mod.subprocess, "run") as run:
+            self.assertEqual(paseo_mod.remote_activity("/fake/paseo", {"listen": "localhost:1"}), fallback)
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 1, "", "")
+            self.assertEqual(paseo_mod.remote_activity("/fake/paseo", status), fallback)
+            self.assertEqual(run.call_args.kwargs["env"], {})
+            self.assertEqual(json.loads(run.call_args.kwargs["input"]),
+                             {"socket": "/private/owner.sock", "serverId": "local"})
+            run.side_effect = subprocess.TimeoutExpired("node", 4)
+            self.assertEqual(paseo_mod.remote_activity("/fake/paseo", status), fallback)
+            detailed = paseo_mod.remote_activity("/fake/paseo", status, local_jobs=[("fixture", "running")])
+            self.assertEqual(detailed["activityJobs"], [])
+            self.assertEqual(detailed["activityJobsOmitted"], 0)
+            self.assertTrue(detailed["activityDetailsPartial"])
+
+    def test_probe_reports_only_allowlisted_diagnostics(self) -> None:
+        status = {"connectedDaemon": "reachable", "ownerEndpoint": "/private/owner.sock",
+                  "serverId": "local"}
+        reply = {"running": 0, "waiting": 0, "remoteHosts": 0, "partial": False,
+                 "diagnostic": "sdk_ready", "private": "do not emit"}
+        with mock.patch.object(paseo_mod.shutil, "which", return_value="/usr/bin/node"), \
+                mock.patch.object(paseo_mod.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(reply), "")
+            outcome = paseo_mod.remote_activity("/fake/paseo", status, diagnostic=True)
+            self.assertEqual(outcome["diagnostic"], "sdk_ready")
+            self.assertNotIn("private", outcome)
+            reply["diagnostic"] = "private exception"
+            run.return_value.stdout = json.dumps(reply)
+            self.assertEqual(paseo_mod.remote_activity("/fake/paseo", status, diagnostic=True)
+                             ["diagnostic"], "helper_unavailable")
+
+    @unittest.skipUnless(shutil.which("node"), "optional Node SDK runtime unavailable")
+    def test_exact_host_agent_and_request_review_fails_closed(self) -> None:
+        code = """
+import assert from "node:assert/strict";
+const { inspectTarget } = await import(process.argv[1]);
+const request = {id: "req:1", kind: "tool", name: "Bash",
+    input: {command: "secret-command"},
+    actions: [{id: "allow_once", behavior: "allow"}, {id: "deny", behavior: "deny"}]};
+const local = {id: "same-agent", status: "running",
+    pendingPermissions: [{id: "local-req", name: "Read"}]};
+const peer = {id: "same-agent", status: "running",
+    pendingPermissions: [request, {id: "req-2", kind: "question", name: "secret-tool"}]};
+const reads = [];
+let disposed = 0;
+const agentApi = (host, row) => ({ref: id => ({
+    refresh: async () => { reads.push([host, id]); return {agent: row}; },
+    respondToPermission: () => assert.fail("must not send a permission response"),
+})});
+const api = {agents: agentApi("self", local), hosts: {
+    list: async () => ({self: {serverId: "self"}, hosts: [
+        {serverId: "peer", enabled: true, status: "online"},
+        {serverId: "peer", enabled: true, status: "online"},
+        {serverId: "offline", enabled: true, status: "offline"},
+    ]}),
+    client: async id => {
+        assert.equal(id, "peer");
+        return {agents: agentApi(id, peer), dispose: async () => { disposed++; }};
+    },
+}};
+const action = {operation: "review", serverId: "peer", agentId: "same-agent"};
+const inspect = change => inspectTarget(api, "self", {...action, ...change});
+const review = await inspect({});
+assert.deepEqual(reads, [["peer", "same-agent"]]);
+assert.equal(disposed, 1);
+assert.deepEqual(review, {ok: true, requestId: "req:1", fingerprint: review.fingerprint,
+    tool: "Bash", detail: "", canAccept: false, canDeny: false,
+    reason: "review_in_paseo", moreRequests: 1, nextRequestId: "req-2"});
+assert.ok(!/secret/.test(JSON.stringify(review)));
+assert.equal((await inspect({serverId: "self"})).requestId, "local-req");
+assert.equal((await inspect({serverId: "offline"})).error, "host_unavailable");
+assert.equal((await inspect({agentId: "same", operation: "open"})).error, "gone");
+assert.equal((await inspect({requestId: "req"})).error, "request_unavailable");
+assert.equal((await inspect({requestId: "req-2"})).tool, "Permission request");
+const reply = {operation: "respond", requestId: review.requestId,
+    fingerprint: review.fingerprint, decision: "accept"};
+assert.equal((await inspect(reply)).error, "review_in_paseo");
+assert.equal((await inspect(reply)).error, "review_in_paseo");
+request.input.command = "changed";
+assert.equal((await inspect(reply)).error, "stale_request");
+peer.pendingPermissions.push({...request});
+assert.equal((await inspect(reply)).error, "request_unavailable");
+peer.archivedAt = "date";
+assert.equal((await inspect({operation: "open"})).error, "gone");
+assert.equal((await inspectTarget(api, "wrong-server", action)).error, "identity_mismatch");
+"""
+        helper = SPARROW / "scripts/paseo-host-activity.mjs"
+        proc = subprocess.run(["node", "--input-type=module", "-e", code, helper.as_uri()],
+                              capture_output=True, text=True, timeout=5)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "optional Node SDK runtime unavailable")
+    def test_model_role_projection_deduplicates_and_bounds_jobs(self) -> None:
+        code = """
+import assert from "node:assert/strict";
+const { collect, activityDetails } = await import(process.argv[1]);
+const row = (id, model, role, provider = "codex") => ({agent: {
+    id, provider, runtimeInfo: model ? {model} : {}, model: "configured-secret",
+    status: "running", title: "title-secret", prompt: "prompt-secret",
+    labels: {"sparrow.role": role, other: "label-secret"},
+}});
+const a = row("same-id", "gpt-5.5", " Build ");
+const b = row("same-id", "gpt-5.5", "build");
+const c = row("review", "claude-sonnet-4-6", "REVIEW", "claude");
+const d = row("unknown", null, "role-secret");
+const e = row("custom", "unapproved-model-secret", "test");
+const page = entries => ({entries, pageInfo: {hasMore: false}});
+async function read(local, remote, partial = false) {
+    const detail = {localJobs: new Map(local.map(({agent}) => [agent.id,
+                       agent.pendingPermissions?.length ? "waiting" : "running"])),
+                    localComplete: !local.length, partial: false, jobs: new Map()};
+    const result = {running: 0, waiting: 0, remoteHosts: 0, partial: true};
+    const api = {agents: {list: async () => page(local)}, hosts: {
+        list: async () => ({self: {serverId: "self"}, hosts: [
+            {serverId: "peer", enabled: true, status: "online"},
+            {serverId: "peer", enabled: true, status: "online"},
+            ...(partial ? [{serverId: "failed", enabled: true, status: "offline"}] : []),
+        ]}),
+        client: async () => ({agents: {list: async () => page(remote)}, dispose: async () => {}}),
+    }};
+    assert.equal(await collect(api, "self", result, detail), "sdk_ready");
+    return activityDetails(detail, result.partial);
+}
+const build = {model: "GPT-5.5", role: "build", origin: "local", state: "running",
+    target: {serverId: "self", agentId: "same-id"}};
+const review = {model: "Sonnet 4.6", role: "review", origin: "remote", state: "running",
+    target: {serverId: "peer", agentId: "review"}};
+assert.deepEqual(await read([], []), {activityJobs: [], activityJobsOmitted: 0, activityDetailsPartial: false});
+assert.deepEqual(await read([a], []), {
+    activityJobs: [build], activityJobsOmitted: 0, activityDetailsPartial: false,
+});
+const three = await read([a, a], [b, b, c]);
+assert.deepEqual(three.activityJobs, [{...build, origin: "remote", target: {serverId: "peer", agentId: "same-id"}}, build, review]);
+const waiting = row("wait", "gpt-5.5", "test");
+waiting.agent.pendingPermissions = [{description: "permission-secret"}];
+const mixed = await read([a, waiting], [b, c, e], true);
+assert.equal(mixed.activityJobs.at(-1).state, "waiting");
+assert.equal(mixed.activityJobs.length, 5);
+assert.equal(mixed.activityDetailsPartial, true);
+assert.ok(!/secret|count/.test(JSON.stringify(mixed)));
+for (const n of [8, 13]) {
+    const rows = Array.from({length: n}, (_, i) => row("job-" + i, "gpt-5.5", "build"));
+    const actual = await read([], rows);
+    assert.equal(actual.activityJobs.length, Math.min(n, 12));
+    assert.equal(actual.activityJobsOmitted, Math.max(0, n - 12));
+    assert.equal(actual.activityDetailsPartial, false);
+    assert.deepEqual(actual, await read([], [...rows].reverse()));
+}
+assert.deepEqual((await read([d], [])).activityJobs, [{...build, model: "Model ?", role: "", target: {serverId: "self", agentId: "unknown"}}]);
+
+for (const [provider, id, label] of [
+    ["codex", "gpt-6-luna", "Luna 6"],
+    ["codex", "gpt-6.2-sol", "Sol 6.2"],
+    ["codex", "gpt-6.3-astra", "Astra 6.3"],
+    ["codex", "gpt-6.1-terra", "Terra 6.1"],
+    ["claude", "claude-sonnet-5-6", "Sonnet 5.6"],
+    ["claude", "claude-opus-5-6", "Opus 5.6"],
+    ["antigravity", "gemini-hydrogen", "Hydrogen"],
+    ["antigravity", "gemini-helium-xhigh", "Helium"],
+    ["antigravity", "gemini-4-neon", "Neon"],
+    ["gemini", "gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite"],
+]) {
+    const job = row("probe", id, "DESIGN", provider);
+    const projected = await read([job], []);
+    assert.deepEqual(projected.activityJobs, [{...build, model: label, role: "design", target: {serverId: "self", agentId: "probe"}}]);
+    assert.equal(projected.activityDetailsPartial, false);
+}
+
+const configured = row("configured", null, "design", "claude/claude-sonnet-5-6");
+configured.agent.model = "claude-sonnet-5-6";
+assert.deepEqual(await read([configured], []), {
+    activityJobs: [{...build, model: "Sonnet 5.6 (set)", role: "design", target: {serverId: "self", agentId: "configured"}}],
+    activityJobsOmitted: 0, activityDetailsPartial: true,
+});
+const live = row("live", "claude/claude-sonnet-5-6", "design", "claude");
+live.agent.model = "claude-opus-5-6";
+const compound = row("remote", "claude-sonnet-5-6", "design", "claude/claude-sonnet-5-6");
+assert.deepEqual((await read([live, configured], [compound])).activityJobs, [
+    {...build, model: "Sonnet 5.6", role: "design", origin: "remote", target: {serverId: "peer", agentId: "remote"}},
+    {...build, model: "Sonnet 5.6", role: "design", target: {serverId: "self", agentId: "live"}},
+    {...build, model: "Sonnet 5.6 (set)", role: "design", target: {serverId: "self", agentId: "configured"}},
+]);
+for (const [provider, id] of [
+    ["custom", "claude-sonnet-5-6"], ["claude", "claude-sonnet-5-6-secret"],
+    ["codex", "gpt-6-secret"], ["antigravity", "gemini-helium-secret"],
+]) {
+    const job = row("probe", id, "", provider);
+    job.agent.model = "claude-sonnet-5-6";
+    assert.deepEqual((await read([job], [])).activityJobs, [{...build, model: "Model ?", role: "", target: {serverId: "self", agentId: "probe"}}]);
+}
+
+"""
+        helper = SPARROW / "scripts/paseo-host-activity.mjs"
+        proc = subprocess.run(["node", "--input-type=module", "-e", code, helper.as_uri()],
+                              capture_output=True, text=True, timeout=5)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "optional Node SDK runtime unavailable")
+    def test_empty_registry_duplicates_and_bounded_partial_fanout(self) -> None:
+        code = """
+import assert from "node:assert/strict";
+const { collect } = await import(process.argv[1]);
+const empty = () => ({ running: 0, waiting: 0, remoteHosts: 0, partial: true });
+const host = (serverId, status = "online", enabled = true) => ({ serverId, status, enabled });
+const directory = { self: {serverId: "local"}, hosts: [] };
+let live = 0, peak = 0;
+const seen = [];
+const api = { hosts: {
+    list: async () => directory,
+    client: async id => {
+        seen.push(id);
+        if (id === "broken") throw Error("offline");
+        live++;
+        peak = Math.max(peak, live);
+        return {
+            agents: { list: async options => {
+                assert.equal(options.page.limit, 100);
+                assert.equal(options.filter.includeBackground, true);
+                await new Promise(resolve => setImmediate(resolve));
+                return { pageInfo: { hasMore: id === "truncated" }, entries: [
+                    {agent: { id: "shared", status: "running" }},
+                    {agent: { id: "shared", status: "running",
+                              pendingPermissions: id === "desktop" ? [{}] : [] }},
+                    {agent: { id: "closed", status: "closed" }},
+                    {agent: { id: "archived", status: "running", archivedAt: "date" }},
+                ] };
+            }},
+            dispose: async () => { live--; },
+        };
+    },
+}};
+let result = empty();
+await collect(api, "local", result);
+assert.deepEqual(result, {...empty(), partial: false});
+result = empty();
+await collect(api, "wrong-server", result);
+assert.deepEqual(result, empty());
+directory.hosts = [host("local"), host("disabled", "disabled", false),
+    host("desktop", "offline"), host("desktop"), host("desktop"), host("second"),
+    host("offline", "offline"), host(null, "connecting"), host("broken"),
+    host("truncated"), host("over-cap")];
+result = empty();
+await collect(api, "local", result);
+assert.deepEqual(seen, ["desktop", "second", "broken", "truncated"]);
+assert.equal(peak, 2);
+assert.equal(live, 0);
+assert.deepEqual(result, { running: 2, waiting: 1, remoteHosts: 3, partial: true });
+"""
+        helper = SPARROW / "scripts/paseo-host-activity.mjs"
+        proc = subprocess.run(["node", "--input-type=module", "-e", code, helper.as_uri()],
+                              capture_output=True, text=True, timeout=5)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 class TestPaseoCli(unittest.TestCase):
@@ -715,6 +1052,12 @@ TestCase {
         compare(PaseoStatus.activeCount, 3);
         compare(PaseoStatus.badgeLabel, "3");
         compare(PaseoStatus.summary.indexOf("1 waiting · 2 running"), 0);
+        PaseoStatus.applyPayload(JSON.stringify({
+            available: true, ok: true, running: 2, remoteHosts: 1, partial: true
+        }));
+        compare(PaseoStatus.badgeLabel, "2+?");
+        compare(PaseoStatus.remoteHosts, 1);
+        verify(PaseoStatus.partial);
         verify(PaseoStatus.focusApp());
         compare(Niri.lastFocusedEntry, "paseo");
         compare(Niri.lastFocusedApp, "Paseo");
@@ -780,7 +1123,7 @@ class TestQmlLaneAndLint(unittest.TestCase):
                 shutil.copy2(SPARROW / name, root / name)
 
             (root / "PillSurface.qml").write_text("import QtQuick\nItem { property real s: 1; property real mTop: 0; property real mLeft: 0; property real mRight: 0; property real mBottom: 0; property bool open: false; width: 392 }\n", encoding="utf-8")
-            for name in ("GlyphIcon.qml", "ActionButton.qml", "ScrollCue.qml"):
+            for name in ("GlyphIcon.qml", "ActionButton.qml", "ScrollCue.qml", "Tooltip.qml"):
                 shutil.copy2(SPARROW / name, root / name)
 
             (sing / "Theme.qml").write_text(STUB_THEME, encoding="utf-8")

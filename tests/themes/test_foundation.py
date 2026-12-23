@@ -138,6 +138,7 @@ class PaletteIntegration(unittest.TestCase):
                  mock.patch.object(wallcolors, "render_sparrow_gtk", return_value="gtk"), \
                  mock.patch.object(wallcolors, "render_sparrow_gtk4", return_value="gtk4"), \
                  mock.patch.object(wallcolors, "render_sparrow_gtk4_tweaks", return_value="tweaks"), \
+                 mock.patch.object(wallcolors, "write_sparrow_gtk3_theme"), \
                  mock.patch.object(wallcolors, "write_sparrow_gtk4_theme"), \
                  mock.patch.object(wallcolors, "atomic_write", side_effect=record_write), \
                  mock.patch.object(wallcolors.subprocess, "run", side_effect=guard_run), \
@@ -154,6 +155,65 @@ class PaletteIntegration(unittest.TestCase):
                     self.assertEqual(json.loads(flags.read_text()), {**saved, "useThemeColors": use})
                 self.assertEqual(matugen.call_count, 2)
                 matugen.assert_called_with(picture, "dynamic", "content", "light")
+
+
+class Gtk3ThemeAssetsTests(unittest.TestCase):
+    def test_find_adw_gtk3_stylesheet_requires_assets_and_preserves_fallback(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            system_root = root / "usr/share/themes/adw-gtk3"
+            data_home = root / "data"
+            # Missing both system and user themes fails honestly.
+            with self.assertRaises(FileNotFoundError):
+                wallcolors.find_adw_gtk3_stylesheet("dark", data_home, system_root)
+
+            # System stylesheet without assets/ falls back to user data_home copy.
+            (system_root / "gtk-3.0").mkdir(parents=True)
+            (system_root / "gtk-3.0/gtk-dark.css").write_text("/* system */\n")
+            user_gtk3 = data_home / "themes/adw-gtk3/gtk-3.0"
+            (user_gtk3 / "assets").mkdir(parents=True)
+            (user_gtk3 / "gtk-dark.css").write_text("/* user */\n")
+            self.assertEqual(
+                wallcolors.find_adw_gtk3_stylesheet("dark", data_home, system_root),
+                user_gtk3 / "gtk-dark.css",
+            )
+
+            # When system has both stylesheet and assets/, system wins.
+            (system_root / "gtk-3.0/assets").mkdir()
+            self.assertEqual(
+                wallcolors.find_adw_gtk3_stylesheet("dark", data_home, system_root),
+                system_root / "gtk-3.0/gtk-dark.css",
+            )
+
+    def test_write_sparrow_gtk3_theme_copies_assets_for_both_variants_idempotently(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            system_root = root / "usr/share/themes/adw-gtk3"
+            data_home = root / "data"
+            src_gtk3 = system_root / "gtk-3.0"
+            src_assets = src_gtk3 / "assets"
+            src_assets.mkdir(parents=True)
+            (src_gtk3 / "gtk-dark.css").write_text("/* dark */\n")
+            fixture_assets = (
+                "check-symbolic.svg",
+                "bullet-symbolic.svg",
+                "dash-symbolic.svg",
+                "check-symbolic.symbolic.png",
+            )
+            for asset in fixture_assets:
+                (src_assets / asset).write_text(f"fixture:{asset}\n")
+
+            gtk_source = wallcolors.find_adw_gtk3_stylesheet("dark", data_home, system_root)
+            rendered = "checkbox:checked { -gtk-icon-source: url(\"assets/check-symbolic.svg\"); }\n"
+            wallcolors.write_sparrow_gtk3_theme(rendered, gtk_source, data_home)
+            # Re-running is idempotent.
+            wallcolors.write_sparrow_gtk3_theme(rendered, gtk_source, data_home)
+
+            dest_gtk3 = data_home / "themes/Sparrow/gtk-3.0"
+            for variant in ("gtk.css", "gtk-dark.css"):
+                self.assertEqual((dest_gtk3 / variant).read_text(), rendered)
+            for asset in fixture_assets:
+                self.assertEqual((dest_gtk3 / "assets" / asset).read_text(), f"fixture:{asset}\n")
 
 
 @unittest.skipUnless(shutil.which("qs"), "Quickshell is required")

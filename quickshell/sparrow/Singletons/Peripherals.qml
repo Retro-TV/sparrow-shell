@@ -29,6 +29,19 @@ Singleton {
             && d.type !== UPowerDeviceType.Unknown;
     })
 
+    /**
+     * Devices with a charge level worth showing. UPower lists some HID devices
+     * with no reading at all (0%, state unknown); those get no indicator.
+     */
+    readonly property var reporting: list.filter(function(d) {
+        return Number.isFinite(d.percentage) && d.percentage >= 0 && d.percentage <= 1
+            && (d.percentage > 0 || d.state !== UPowerDeviceState.Unknown);
+    })
+    /** The reporting device closest to empty, or null. */
+    readonly property var weakest: reporting.reduce(function(low, d) {
+        return low === null || d.percentage < low.percentage ? d : low;
+    }, null)
+
     readonly property var byMac: {
         var m = {};
         for (var i = 0; i < list.length; i++) {
@@ -74,8 +87,8 @@ Singleton {
     function refresh() {
         var lowest = -1;
         var seen = {};
-        for (var i = 0; i < list.length; i++) {
-            var d = list[i];
+        for (var i = 0; i < reporting.length; i++) {
+            var d = reporting[i];
             var p = pct(d);
             var key = d.nativePath;
             seen[key] = true;
@@ -105,7 +118,7 @@ Singleton {
         connectedCount = n;
     }
 
-    onListChanged: refresh()
+    onReportingChanged: refresh()
 
     Timer {
         interval: 30000

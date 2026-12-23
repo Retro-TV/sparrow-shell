@@ -23,6 +23,11 @@ Singleton {
     readonly property string onPrimary: adapter.on_primary
     readonly property string primaryContainer: adapter.primary_container
     readonly property string onPrimaryContainer: adapter.on_primary_container
+    /* QML reads `onSurface`, `onPrimary` and `onPrimaryContainer` as signal
+     * handlers (their base names are properties), so those resolve empty. */
+    readonly property string surfaceInk: adapter.on_surface
+    readonly property string primaryInk: adapter.on_primary
+    readonly property string primaryContainerInk: adapter.on_primary_container
     readonly property string primaryFixed: adapter.primary_fixed
     readonly property string primaryFixedDim: adapter.primary_fixed_dim
     readonly property string secondary: adapter.secondary

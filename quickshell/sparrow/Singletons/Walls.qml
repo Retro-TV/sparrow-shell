@@ -143,17 +143,29 @@ Singleton {
     property string queuedApply: ""
     property string queuedOutput: ""
 
-    function apply(path, output) {
-        var out = output === undefined ? "" : output;
+    property string applyStatus: ""
+
+    function canApplyTo(output) {
+        return output === "" || (typeof output === "string" && output !== "all"
+            && Quickshell.screens.some(screen => screen.name === output));
+    }
+
+    function apply(path, output = "") {
+        if (typeof path !== "string" || !path.length)
+            return false;
+        if (!canApplyTo(output)) {
+            applyStatus = "That display is no longer available.";
+            return false;
+        }
         if (applyProc.running) {
             queuedApply = path;
-            queuedOutput = out;
-            return;
+            queuedOutput = output;
+        } else {
+            applyStatus = "Applying wallpaper…";
+            applyProc.command = ["bash", root.setScript, "set", path, output].concat(contextArgs());
+            applyProc.running = true;
         }
-        applyProc.command = out.length > 0
-            ? ["bash", root.setScript, "set", path, out].concat(contextArgs())
-            : ["bash", root.setScript, "set", path, ""].concat(contextArgs());
-        applyProc.running = true;
+        return true;
     }
 
     function trash(path) {
@@ -226,17 +238,15 @@ Singleton {
         stderr: StdioCollector {
             onStreamFinished: if (this.text.trim().length > 0) console.warn(this.text.trim())
         }
-        onExited: {
+        onExited: (exitCode, exitStatus) => {
+            root.applyStatus = exitCode === 0 && exitStatus === 0 ? "" : "Could not apply wallpaper.";
             if (root.queuedApply.length) {
                 var next = root.queuedApply;
                 var nextOut = root.queuedOutput;
                 root.queuedApply = "";
                 root.queuedOutput = "";
-                applyProc.command = nextOut.length > 0
-                    ? ["bash", root.setScript, "set", next, nextOut].concat(contextArgs())
-                    : ["bash", root.setScript, "set", next, ""].concat(contextArgs());
-                applyProc.running = true;
-                return;
+                if (root.apply(next, nextOut))
+                    return;
             }
             stateProc.running = true;
         }

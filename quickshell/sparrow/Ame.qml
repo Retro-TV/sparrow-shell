@@ -223,13 +223,41 @@ Item {
             prog = 1;
             return;
         }
-        if (hidden) {
+        if (Flags.reduceMotion) {
+            // No flight, splash or trail: just be there.
+            hidden = false;
+            flightAnim.stop();
+            settleAnim.stop();
+            remnantAnim.stop();
+            remnant = 0;
+            stopGlide();
+            activeForm = form;
+            prog = 1;
+            bx = point.x;
+            by = point.y;
+            canvas.requestPaint();
+        } else if (hidden) {
             hidden = false;
             appear();
         } else {
             retarget();
         }
         lastTarget = Qt.point(point.x, point.y);
+    }
+
+    /** The host's coordinate frame moved by dx; everything in flight moves along. */
+    function rebase(dx) {
+        if (dx === 0)
+            return;
+        const move = p => Qt.point(p.x + dx, p.y);
+        bx += dx;
+        fromPoint = move(fromPoint);
+        ctrlPoint = move(ctrlPoint);
+        glideFrom = move(glideFrom);
+        glideTo = move(glideTo);
+        remnantPoint = move(remnantPoint);
+        lastTarget = move(lastTarget);
+        point = move(point);
     }
 
     onPointChanged: Qt.callLater(root.decide)

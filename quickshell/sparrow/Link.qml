@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import "Singletons"
 
 /**
@@ -18,7 +19,7 @@ PillSurface {
     mRight: 16
     mBottom: 13
 
-    readonly property real desiredW: 330 * s
+    readonly property real desiredW: 360 * s
 
     /**
      * Row-soul focus registry. Each hoverable row reports itself here; the bead
@@ -113,7 +114,7 @@ PillSurface {
         readonly property var n: entry.n
 
         width: parent ? parent.width : 0
-        height: 26 * root.s
+        height: textCol.implicitHeight + 10 * root.s
         radius: 7 * root.s
         color: nrowHover.hovered ? Theme.frameBg : "transparent"
 
@@ -131,6 +132,41 @@ PillSurface {
             }
         }
 
+        /** "Snooze" opens into its two durations in place. */
+        Row {
+            id: snoozeRow
+            property bool choosing: false
+            z: 1
+            anchors.right: parent.right
+            anchors.rightMargin: 24 * root.s
+            anchors.top: parent.top
+            spacing: 4 * root.s
+            visible: nrowHover.hovered && !nrow.n.transient
+            onVisibleChanged: if (!visible) choosing = false
+
+            ActionButton {
+                s: root.s
+                compact: true
+                visible: !snoozeRow.choosing
+                text: "Snooze"
+                onClicked: snoozeRow.choosing = true
+            }
+            ActionButton {
+                s: root.s
+                compact: true
+                visible: snoozeRow.choosing
+                text: "15 min"
+                onClicked: Notifs.snooze(nrow.n, 15)
+            }
+            ActionButton {
+                s: root.s
+                compact: true
+                visible: snoozeRow.choosing
+                text: "1 hour"
+                onClicked: Notifs.snooze(nrow.n, 60)
+            }
+        }
+
         Rectangle {
             visible: nrow.critical
             anchors.left: parent.left
@@ -139,7 +175,7 @@ PillSurface {
             width: 2 * root.s
             height: parent.height - 10 * root.s
             radius: 999
-            color: Theme.verm
+            color: Theme.danger
         }
 
         Rectangle {
@@ -177,20 +213,37 @@ PillSurface {
             }
         }
 
-        Text {
+        Column {
+            id: textCol
             anchors.left: nrowTile.right
             anchors.leftMargin: 8 * root.s
             anchors.right: nrowRight.left
-            anchors.rightMargin: 8 * root.s
+            anchors.rightMargin: (snoozeRow.visible ? snoozeRow.width + 4 * root.s : 0) + 8 * root.s
             anchors.verticalCenter: parent.verticalCenter
-            text: nrow.n.body.length > 0 ? nrow.n.body : nrow.n.summary
-            color: nrow.critical ? Theme.cream : Theme.subtle
-            font.family: Theme.font
-            font.pixelSize: 10.5 * root.s
-            font.weight: nrow.critical ? Font.DemiBold : Font.Medium
-            elide: Text.ElideRight
-            maximumLineCount: 1
-            textFormat: Text.PlainText
+            spacing: 1 * root.s
+
+            Text {
+                width: parent.width
+                text: nrow.n.summary.length > 0 ? nrow.n.summary : nrow.n.body
+                color: Theme.primaryText
+                font.family: Theme.font
+                font.pixelSize: Theme.px(11, root.s, 10.5)
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                textFormat: Text.PlainText
+            }
+            Text {
+                width: parent.width
+                visible: nrow.n.body.length > 0 && nrow.n.summary.length > 0
+                text: nrow.n.body.replace(/\s+/g, " ")
+                color: Theme.secondaryText
+                font.family: Theme.font
+                font.pixelSize: Theme.px(10.5, root.s, 10)
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                textFormat: Text.PlainText
+            }
         }
 
         Row {
@@ -200,13 +253,19 @@ PillSurface {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6 * root.s
 
+            Ember {
+                visible: nrow.entry.missed === true
+                anchors.verticalCenter: parent.verticalCenter
+                size: 5 * root.s
+            }
+
             Text {
                 visible: nrow.entry.count > 1
                 anchors.verticalCenter: parent.verticalCenter
                 text: "×" + nrow.entry.count
-                color: nrow.critical ? Theme.vermLit : Theme.vermDim
+                color: nrow.critical ? Theme.danger : Theme.mutedText
                 font.family: Theme.font
-                font.pixelSize: 9 * root.s
+                font.pixelSize: Theme.px(9.5, root.s, 9)
                 font.weight: Font.Bold
             }
 
@@ -221,9 +280,9 @@ PillSurface {
                     anchors.verticalCenter: parent.verticalCenter
                     opacity: nrowHover.hovered ? 0 : 1
                     text: Notifs.ageLabel(nrow.n)
-                    color: Theme.faint
+                    color: Theme.mutedText
                     font.family: Theme.font
-                    font.pixelSize: 9 * root.s
+                    font.pixelSize: Theme.px(9.5, root.s, 9)
                     Behavior on opacity { NumberAnimation { duration: Motion.fast } }
                 }
 
@@ -263,6 +322,8 @@ PillSurface {
         Item {
             width: parent.width
             height: 24 * root.s
+            // Chip tooltips hang below the header, over the list.
+            z: 2
 
             Row {
                 anchors.left: parent.left
@@ -271,9 +332,9 @@ PillSurface {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "INBOX"
-                    color: Theme.subtle
+                    color: Theme.sectionText
                     font.family: Theme.font
-                    font.pixelSize: 10 * root.s
+                    font.pixelSize: Theme.px(10, root.s, 9.5)
                     font.weight: Font.DemiBold
                     font.capitalization: Font.AllUppercase
                     font.letterSpacing: 1.6 * root.s
@@ -285,33 +346,37 @@ PillSurface {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 10 * root.s
 
-                Row {
+                Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6 * root.s
                     visible: Notifs.unread > 0
+                    text: Notifs.unread + " NEW"
+                    color: Theme.mutedText
+                    font.family: Theme.font
+                    font.pixelSize: Theme.px(9.5, root.s, 9)
+                    font.weight: Font.Bold
+                    font.letterSpacing: 1.2 * root.s
+                }
 
-                    Ember {
-                        id: headerEmber
-                        anchors.verticalCenter: parent.verticalCenter
-                        size: 6 * root.s
+                ActivityChip {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: Notifs.missedCount > 0
+                    s: root.s
+                    interactive: true
+                    item: ({ id: "inbox-missed", glyph: "check", label: Notifs.missedCount + " missed",
+                        tone: "accent", action: "missed.clear",
+                        title: Notifs.missedCount + " missed", hint: "Click to clear markers" })
+                    onActivated: Activity.perform(item)
+                }
 
-                        SequentialAnimation on opacity {
-                            running: headerEmber.visible
-                            loops: Animation.Infinite
-                            NumberAnimation { from: 0.55; to: 1; duration: 1200; easing.type: Easing.InOutSine }
-                            NumberAnimation { from: 1; to: 0.55; duration: 1200; easing.type: Easing.InOutSine }
-                        }
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Notifs.unread + " NEW"
-                        color: Theme.dim
-                        font.family: Theme.font
-                        font.pixelSize: 9.5 * root.s
-                        font.weight: Font.Bold
-                        font.letterSpacing: 1.4 * root.s
-                    }
+                ActivityChip {
+                    anchors.verticalCenter: parent.verticalCenter
+                    s: root.s
+                    interactive: true
+                    item: ({ id: "inbox-dnd", glyph: "dnd", label: Flags.dnd ? "On" : "",
+                        tone: Flags.dnd ? "accent" : "muted", action: "dnd.toggle",
+                        title: Flags.dnd ? "Do Not Disturb is on" : "Do Not Disturb is off",
+                        hint: Flags.dnd ? "Click to turn off" : "Click to turn on" })
+                    onActivated: Activity.perform(item)
                 }
 
                 Item {
@@ -329,15 +394,15 @@ PillSurface {
                             width: 11 * root.s
                             height: 11 * root.s
                             name: "trash"
-                            color: clearArea.containsMouse ? Theme.vermLit : Theme.vermDim
+                            color: clearArea.containsMouse ? Theme.accentText : Theme.secondaryText
                             stroke: 1.8
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "CLEAR"
-                            color: clearArea.containsMouse ? Theme.vermLit : Theme.vermDim
+                            color: clearArea.containsMouse ? Theme.accentText : Theme.secondaryText
                             font.family: Theme.font
-                            font.pixelSize: 9 * root.s
+                            font.pixelSize: Theme.px(9.5, root.s, 9)
                             font.weight: Font.Bold
                             font.letterSpacing: 1.4 * root.s
                         }
@@ -354,6 +419,45 @@ PillSurface {
                 }
             }
         }
+        ActionButton {
+            id: snoozedToggle
+            property bool checked: false
+            s: root.s
+            compact: true
+            active: checked
+            visible: Notifs.snoozed.length > 0
+            onClicked: checked = !checked
+            text: "Snoozed · " + Notifs.snoozed.length
+        }
+
+        Flickable {
+            visible: snoozedToggle.visible && snoozedToggle.checked
+            width: parent.width
+            height: Math.min(sleepingRows.implicitHeight, 100 * root.s)
+            contentHeight: sleepingRows.implicitHeight
+            clip: true
+            Column {
+                id: sleepingRows
+                width: parent.width
+                Repeater {
+                    model: Notifs.snoozed
+                    ActionButton {
+                        id: restoreSnoozed
+                        required property var modelData
+                        s: root.s
+                        compact: true
+                        width: sleepingRows.width
+                        text: {
+                            const label = String(modelData.snapshot.summary || modelData.snapshot.app);
+                            return "Restore · " + Qt.formatTime(new Date(modelData.until), "HH:mm")
+                                + " · " + (label.length > 28 ? label.slice(0, 27) + "…" : label);
+                        }
+                        onClicked: Notifs.wake(modelData.id)
+                    }
+                }
+            }
+        }
+
         Rectangle {
             width: parent.width
             height: 1
@@ -385,19 +489,9 @@ PillSurface {
                         Column {
                             id: group
                             required property var modelData
-                            readonly property bool expanded: Notifs.expandedApps[modelData.app] === true
+                            readonly property bool expanded: Notifs.isExpanded(modelData)
                             width: notifCol.width
                             spacing: 2 * root.s
-
-                            Repeater {
-                                model: group.modelData.criticals
-
-                                NotifRow {
-                                    required property var modelData
-                                    entry: modelData
-                                    critical: true
-                                }
-                            }
 
                             Rectangle {
                                 id: groupHead
@@ -414,7 +508,7 @@ PillSurface {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: Notifs.toggleExpanded(group.modelData.app)
+                                    onClicked: Notifs.toggleExpanded(group.modelData)
                                 }
 
                                 Rectangle {
@@ -459,9 +553,9 @@ PillSurface {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: Math.min(implicitWidth, 110 * root.s)
                                     text: group.modelData.app
-                                    color: Theme.subtle
+                                    color: group.modelData.missed > 0 ? Theme.accentText : Theme.sectionText
                                     font.family: Theme.font
-                                    font.pixelSize: 9 * root.s
+                                    font.pixelSize: Theme.px(9.5, root.s, 9)
                                     font.weight: Font.Bold
                                     font.capitalization: Font.AllUppercase
                                     font.letterSpacing: 1.2 * root.s
@@ -475,9 +569,9 @@ PillSurface {
                                     anchors.leftMargin: 5 * root.s
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: "· " + group.modelData.count
-                                    color: Theme.faint
+                                    color: Theme.mutedText
                                     font.family: Theme.font
-                                    font.pixelSize: 9 * root.s
+                                    font.pixelSize: Theme.px(9.5, root.s, 9)
                                 }
 
                                 Text {
@@ -486,12 +580,13 @@ PillSurface {
                                     anchors.right: headX.left
                                     anchors.rightMargin: 8 * root.s
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: group.modelData.preview.body.length > 0
-                                        ? group.modelData.preview.body
-                                        : group.modelData.preview.summary
-                                    color: Theme.dim
+                                    visible: !group.expanded && group.modelData.entries.length > 0
+                                    text: (group.modelData.preview.summary.length > 0
+                                        ? group.modelData.preview.summary
+                                        : group.modelData.preview.body).replace(/\s+/g, " ")
+                                    color: Theme.secondaryText
                                     font.family: Theme.font
-                                    font.pixelSize: 10 * root.s
+                                    font.pixelSize: Theme.px(10.5, root.s, 10)
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
                                     textFormat: Text.PlainText
@@ -505,7 +600,7 @@ PillSurface {
                                     width: 11 * root.s
                                     height: 11 * root.s
                                     name: group.expanded ? "chevron-down" : "chevron-right"
-                                    color: Theme.faint
+                                    color: Theme.mutedText
                                     stroke: 2
                                 }
 
@@ -531,6 +626,16 @@ PillSurface {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: Notifs.dismissApp(group.modelData.app)
                                     }
+                                }
+                            }
+
+                            Repeater {
+                                model: group.modelData.criticals
+
+                                NotifRow {
+                                    required property var modelData
+                                    entry: modelData
+                                    critical: true
                                 }
                             }
 
@@ -567,14 +672,29 @@ PillSurface {
             bottomPadding: 14 * root.s
             spacing: 4 * root.s
 
+            GlyphIcon {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 20 * root.s
+                height: width
+                name: Flags.dnd ? "dnd" : "inbox"
+                color: Theme.mutedText
+                stroke: 1.6
+            }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "No notifications to display"
-                color: Theme.faint
+                text: "You're all caught up"
+                color: Theme.primaryText
                 font.family: Theme.font
-                font.pixelSize: 9 * root.s
-                font.weight: Font.Bold
-                font.letterSpacing: 0.8 * root.s
+                font.pixelSize: Theme.px(11.5, root.s, 10.5)
+                font.weight: Font.DemiBold
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: Flags.dnd ? "Do Not Disturb: only critical alerts pop up"
+                    : "New notifications will appear here"
+                color: Theme.mutedText
+                font.family: Theme.font
+                font.pixelSize: Theme.px(10, root.s, 9.5)
             }
         }
     }

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import "lib/monitors.js" as Mon
@@ -27,6 +28,7 @@ SettingsSurface {
     property int pendingDisplayNumber: 0
     property string openPicker: ""
     property int countdown: 0
+    property int confirmationDuration: 15
     property string note: ""
     property string selName: ""
     property var pendingPositions: ({})
@@ -53,6 +55,12 @@ SettingsSurface {
         { label: "2.0", value: 2 },
         { label: "2.5", value: 2.5 },
         { label: "3.0", value: 3 }
+    ]
+
+    readonly property var vrrOptions: [
+        { label: "Off", value: "off" },
+        { label: "On", value: "on" },
+        { label: "On-demand", value: "on-demand" }
     ]
 
     readonly property var nightModeOptions: [
@@ -83,14 +91,14 @@ SettingsSurface {
             }
         } else {
             if (root.pendingToken.length > 0)
-                Niri.rollbackManagedFragment(root.pendingToken);
+                root.revert();
             openPicker = "";
             focusRowItem = null;
             kbIndex = -1;
         }
     }
 
-    onSelMonChanged: if (selMon) card.syncToCurrent()
+    onSelNameChanged: if (selMon && !card.pending) card.syncToCurrent()
     onMonitorsChanged: {
         if (!active)
             return;
@@ -114,6 +122,9 @@ SettingsSurface {
             { item: numberRow, kind: "seg", vals: root.numberOptions(), get: function () { return root.displayNumber(root.selName); }, set: function (v) { root.assignDisplayNumber(v); } },
             { item: startupFocusRow, kind: "toggle", get: function () { return card.pickFocusAtStartup; }, set: function (v) { card.setFocusAtStartup(v); } }
         ];
+        if (root.selMon?.enabled === true && root.selMon?.vrrSupported === true)
+            e.push({ item: vrrRow, kind: "seg", vals: ["off", "on", "on-demand"],
+                get: function () { return card.pickVrr; }, set: function (v) { card.setVrr(v); } });
         if (root.selMon && root.selMon.enabled)
             e.push({ item: pillSettingsRow, kind: "nav", surface: "pillsettings" });
         e.push({ item: nightModeRow, kind: "seg", vals: ["off", "on", "scheduled"],
@@ -124,7 +135,7 @@ SettingsSurface {
             e.push({ item: nightOnRow, kind: "scrub", bump: function (d) { nightOnScrub.bump(d); } });
             e.push({ item: nightOffRow, kind: "scrub", bump: function (d) { nightOffScrub.bump(d); } });
         }
-        return e;
+        return e.filter(row => row.item.visible);
     }
 
     function fmtNightClock(value) {
@@ -168,6 +179,10 @@ SettingsSurface {
         return Mon.parseManagedOutputBlocks(outputFragmentText)[mon.identity] || null;
     }
 
+    function vrrBaseline(mon, saved) {
+        return saved ? saved.vrrMode : (mon.vrrEnabled ? "on" : "off");
+    }
+
     function editsDifferFromOtherLiveOutputs() {
         var names = Object.keys(editsByName);
         for (var i = 0; i < names.length; i++) {
@@ -188,6 +203,8 @@ SettingsSurface {
             var baselineTransform = mon.enabled ? mon.transform : (saved ? saved.transform : "normal");
             if ((edit.enabled !== undefined && edit.enabled !== mon.enabled)
                     || (edit.scale !== undefined && edit.scale !== baselineScale)
+                    || (mon.vrrSupported && edit.vrrMode !== undefined
+                        && edit.vrrMode !== vrrBaseline(mon, saved))
                     || (edit.transform !== undefined && edit.transform !== baselineTransform)
                     || (edit.focusAtStartup !== undefined
                         && edit.focusAtStartup !== !!(saved && saved.focusAtStartup))
@@ -379,7 +396,7 @@ SettingsSurface {
     }
 
     function apply() {
-        if (!root.selMon || root.pendingRequestId >= 0 || root.pendingToken.length > 0 || !card.applyReady)
+        if (root.selMon?.enabled !== true || root.pendingRequestId >= 0 || root.pendingToken.length > 0 || !card.applyReady)
             return;
         var settings = {};
         for (var i = 0; i < monitors.length; i++)
@@ -394,7 +411,7 @@ SettingsSurface {
     }
 
     function keep() {
-        if (pendingToken.length === 0)
+        if (pendingToken.length === 0 || pendingResolveRequestId >= 0)
             return;
         countTimer.stop();
         pendingResolveRequestId = Niri.confirmManagedFragment(pendingToken);
@@ -402,7 +419,7 @@ SettingsSurface {
     }
 
     function revert() {
-        if (pendingToken.length === 0)
+        if (pendingToken.length === 0 || pendingResolveRequestId >= 0)
             return;
         pendingResolveRequestId = Niri.rollbackManagedFragment(pendingToken);
         countTimer.stop();
@@ -418,10 +435,18 @@ SettingsSurface {
                 root.pendingRequestId = -1;
                 if (status === "confirmation_pending") {
                     root.pendingToken = token;
+                    root.confirmationDuration = timeoutSeconds;
                     root.countdown = timeoutSeconds;
-                    countTimer.start();
-                    root.note = "Test the displays now. Keep this layout within " + timeoutSeconds + " seconds; otherwise it rolls back.";
+                    if (root.active) {
+                        countTimer.start();
+                        root.note = "Check your displays, then keep or revert the changes.";
+                    } else {
+                        root.revert();
+                    }
                 } else if (status === "success") {
+                    root.editsByName = ({});
+                    root.pendingPositions = ({});
+                    card.syncToCurrent();
                     root.note = "Display configuration already matches; nothing needed changing.";
                 } else {
                     root.note = "Display change was not applied: " + message;
@@ -441,6 +466,7 @@ SettingsSurface {
                     root.editsByName = ({});
                     outputFile.reload();
                     root.outputFragmentText = outputFile.text();
+                    card.syncToCurrent();
                     Niri.refreshOutputs();
                     root.note = "Kept. Niri's output settings and display-number bindings are saved.";
                 } else if (status === "rolled_back" || status === "already_resolved") {
@@ -450,6 +476,7 @@ SettingsSurface {
                     root.editsByName = ({});
                     outputFile.reload();
                     root.outputFragmentText = outputFile.text();
+                    card.syncToCurrent();
                     Niri.refreshOutputs();
                     root.note = "Reverted to the previous display configuration.";
                 } else {
@@ -472,6 +499,36 @@ SettingsSurface {
                 stop();
                 root.revert();
             }
+        }
+    }
+
+    component DisplayAction: Button {
+        id: button
+        property bool primary: false
+        hoverEnabled: true
+        activeFocusOnTab: true
+        horizontalPadding: 13 * root.s
+        implicitHeight: 28 * root.s
+        opacity: enabled ? 1 : 0.40
+        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) button.click(); }
+        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) button.click(); }
+
+        contentItem: Text {
+            text: button.text
+            color: button.primary ? Theme.accentContainerInk : Theme.cream
+            font.family: Theme.font
+            font.pixelSize: 10.5 * root.s
+            font.weight: Font.DemiBold
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        background: Rectangle {
+            radius: 8 * root.s
+            color: button.primary ? Theme.accentContainer : Theme.frameBg
+            border.width: button.activeFocus ? 2 : 1
+            border.color: button.activeFocus || button.hovered ? Theme.onGlow : Theme.hairSoft
+            opacity: button.down ? 0.78 : 1
         }
     }
 
@@ -591,9 +648,9 @@ SettingsSurface {
                         z: tileDrag.active ? 10 : (tile.sel ? 5 : 0)
                         radius: 7 * root.s
                         color: !tile.modelData.enabled ? Qt.alpha(Theme.cardTop, 0.52)
-                            : (tile.sel ? Qt.alpha(Theme.onGlow, 0.13) : Theme.cardTop)
-                        border.width: 1
-                        border.color: tile.moved ? Qt.alpha(Theme.vermLit, 0.7) : (tile.sel ? Theme.cream : Theme.hairSoft)
+                            : (tile.sel ? Theme.accentContainer : Theme.cardTop)
+                        border.width: tile.sel ? 1.5 * root.s : 1
+                        border.color: tile.sel ? Theme.onGlow : (tile.moved ? Theme.vermLit : Theme.hairSoft)
 
                         Behavior on x { enabled: !tileDrag.active; NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard } }
                         Behavior on y { enabled: !tileDrag.active; NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard } }
@@ -611,7 +668,7 @@ SettingsSurface {
                                 elide: Text.ElideRight
                                 text: tile.modelData.enabled
                                     ? (tile.modelData.number > 0 ? String(tile.modelData.number) : "…") : "Off"
-                                color: tile.sel ? Theme.cream : Theme.subtle
+                                color: tile.sel && tile.modelData.enabled ? Theme.accentContainerInk : Theme.secondaryText
                                 font.family: Theme.font
                                 font.pixelSize: 12 * root.s
                                 font.weight: Font.DemiBold
@@ -622,10 +679,10 @@ SettingsSurface {
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
                                 text: tile.modelData.mode.w + "×" + tile.modelData.mode.h + " · "
-                                    + (tile.modelData.refreshMilliHz / 1000).toFixed(3) + " Hz"
-                                color: Theme.faint
+                                    + Mon.refreshLabel(tile.modelData.refreshMilliHz)
+                                color: tile.sel && tile.modelData.enabled ? Theme.accentContainerInk : Theme.secondaryText
                                 font.family: Theme.font
-                                font.pixelSize: 7.5 * root.s
+                                font.pixelSize: 9.5 * root.s
                                 font.weight: Font.Medium
                                 font.features: { "tnum": 1 }
                             }
@@ -672,7 +729,7 @@ SettingsSurface {
                 text: Object.keys(root.pendingPositions).length > 0
                     ? "Drag to snap displays edge-to-edge · Apply and Keep to save position"
                     : "Drag to arrange · set each display number below"
-                color: Theme.faint
+                color: Theme.mutedText
                 font.family: Theme.font
                 font.pixelSize: 9.5 * root.s
                 font.weight: Font.Medium
@@ -681,7 +738,7 @@ SettingsSurface {
 
             Rectangle {
                 id: card
-                visible: root.selMon !== null
+                visible: root.selMon?.enabled === true || root.pendingToken.length > 0
                 width: parent.width
                 radius: Motion.rTile * root.s
                 color: Theme.cardTop
@@ -694,6 +751,7 @@ SettingsSurface {
                 property int rateIndex: 0
                 property real pickScale: 1
                 property string pickTransform: "normal"
+                property string pickVrr: "off"
                 property bool pickFocusAtStartup: false
                 property bool ready: false
 
@@ -704,7 +762,7 @@ SettingsSurface {
 
                 /** Any mode, position, scale or transform difference is a config change. */
                 readonly property bool dirty: {
-                    if (!root.selMon || !card.ready || card.rates.length === 0)
+                    if (root.selMon?.enabled !== true || !card.ready || card.rates.length === 0)
                         return false;
                     var mode = card.rates[Math.min(card.rateIndex, card.rates.length - 1)];
                     var mon = root.selMon;
@@ -724,6 +782,7 @@ SettingsSurface {
                     var anyOtherEdit = root.editsDifferFromOtherLiveOutputs();
                     return modeChanged || card.pickScale !== baseScale
                         || card.pickTransform !== baseTransform
+                        || (mon.vrrSupported && card.pickVrr !== root.vrrBaseline(mon, saved))
                         || card.pickFocusAtStartup !== !!(saved && saved.focusAtStartup)
                         || (mon.enabled && (oldPosition.x !== mon.x || oldPosition.y !== mon.y)) || anyOtherEdit
                         || Object.keys(root.pendingPositions).length > 0;
@@ -767,6 +826,8 @@ SettingsSurface {
                         ? edit.scale : (mon.enabled ? mon.scale : (stored ? stored.scale : 1));
                     card.pickTransform = edit && edit.transform !== undefined
                         ? edit.transform : (mon.enabled ? mon.transform : (stored ? stored.transform : "normal"));
+                    card.pickVrr = mon.vrrSupported && edit && edit.vrrMode !== undefined
+                        ? edit.vrrMode : root.vrrBaseline(mon, stored);
                     card.pickFocusAtStartup = edit && edit.focusAtStartup !== undefined
                         ? edit.focusAtStartup : !!(stored && stored.focusAtStartup);
                     card.ready = true;
@@ -825,17 +886,28 @@ SettingsSurface {
                     card.saveCardEdit();
                 }
 
+                function setVrr(value) {
+                    if (!root.selMon?.enabled || !root.selMon.vrrSupported || card.pending)
+                        return;
+                    card.pickVrr = value;
+                    card.saveCardEdit();
+                }
+
                 function saveCardEdit() {
                     var mon = root.selMon;
                     if (!mon || !card.ready || card.rates.length === 0)
                         return;
                     var edits = Object.assign({}, root.editsByName);
-                    edits[mon.name] = {
+                    const edit = {
                         mode: card.rates[Math.min(card.rateIndex, card.rates.length - 1)],
                         scale: card.pickScale,
                         transform: card.pickTransform,
                         focusAtStartup: card.pickFocusAtStartup
                     };
+                    if (mon.vrrSupported && (edits[mon.name]?.vrrMode !== undefined
+                            || card.pickVrr !== root.vrrBaseline(mon, root.storedSettings(mon))))
+                        edit.vrrMode = card.pickVrr;
+                    edits[mon.name] = edit;
                     root.editsByName = edits;
                 }
 
@@ -851,14 +923,23 @@ SettingsSurface {
 
                     Text {
                         width: parent.width
-                        text: root.selMon ? "DISPLAY " + root.displayNumber(root.selMon.name)
-                            + "  ·  " + root.selMon.label + "  ·  " + root.selMon.name : ""
+                        text: root.selMon
+                            ? Mon.displayName(root.selMon, root.displayNumber(root.selMon.name), root.selMon.name)
+                            : "Display preview"
                         color: Theme.cream
                         font.family: Theme.font
                         font.pixelSize: 12.5 * root.s
                         font.weight: Font.Bold
                         font.letterSpacing: 0.3 * root.s
                         elide: Text.ElideRight
+                        HoverHandler { id: monitorHeaderHover }
+                        Tooltip {
+                            s: root.s
+                            placement: "below"
+                            show: monitorHeaderHover.hovered && !!root.selMon
+                            title: root.selMon ? root.selMon.label : ""
+                            desc: root.selMon ? [root.selMon.name, root.selMon.serial].filter(Boolean).join(" · ") : ""
+                        }
                     }
 
                     CardRow {
@@ -890,7 +971,7 @@ SettingsSurface {
                             width: parent.width
                             s: root.s
                             label: "Refresh"
-                            options: card.rates.map(function (mode, i) { return { label: (mode.refreshMilliHz / 1000).toFixed(3) + " Hz", value: i }; })
+                            options: card.rates.map(function (mode, i) { return { label: Mon.refreshLabel(mode.refreshMilliHz, card.rates), value: i }; })
                             value: Math.min(card.rateIndex, Math.max(0, card.rates.length - 1))
                             open: root.openPicker === root.selName + ":rate"
                             onRequestToggle: root.openPicker = (root.openPicker === root.selName + ":rate" ? "" : root.selName + ":rate")
@@ -966,6 +1047,48 @@ SettingsSurface {
                     }
 
                     CardRow {
+                        id: vrrRow
+                        visible: root.selMon?.enabled === true && root.selMon?.vrrSupported === true
+                        enabled: !card.pending
+                        icon: "monitor"
+
+                        Column {
+                            width: parent.width
+                            spacing: 4 * root.s
+
+                            Row {
+                                width: parent.width
+                                spacing: 8 * root.s
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "VRR"
+                                    color: Theme.secondaryText
+                                    font.family: Theme.font
+                                    font.pixelSize: 10.5 * root.s
+                                }
+
+                                SettingsSeg {
+                                    s: root.s
+                                    options: root.vrrOptions
+                                    value: card.pickVrr
+                                    onPicked: value => card.setVrr(value)
+                                }
+                            }
+
+                            Text {
+                                width: parent.width
+                                visible: card.pickVrr === "on-demand"
+                                text: "Uses Niri’s per-window VRR rules"
+                                elide: Text.ElideRight
+                                color: Theme.secondaryText
+                                font.family: Theme.font
+                                font.pixelSize: 9.5 * root.s
+                            }
+                        }
+                    }
+
+                    CardRow {
                         id: startupFocusRow
                         icon: "monitor"
 
@@ -1024,119 +1147,57 @@ SettingsSurface {
                         }
                     }
 
-                    Item {
+                    DisplayAction {
+                        visible: root.pendingToken.length === 0
+                        text: card.pending ? "Applying…" : "Apply"
+                        primary: true
+                        enabled: card.applyReady
+                        onClicked: root.apply()
+                    }
+
+                    Rectangle {
+                        visible: root.pendingToken.length > 0
                         width: parent.width
-                        height: 30 * root.s
+                        implicitHeight: confirmation.implicitHeight + 16 * root.s
+                        radius: 9 * root.s
+                        color: Theme.accentContainer
 
-                        Rectangle {
-                            id: applyBtn
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: !card.pending
-                            width: applyLabel.implicitWidth + 28 * root.s
-                            height: 28 * root.s
-                            radius: 9 * root.s
-                            color: !card.applyReady ? Qt.alpha(Theme.onGlow, 0.10)
-                                : (applyArea.containsMouse ? Qt.alpha(Theme.onGlow, 0.34) : Qt.alpha(Theme.onGlow, 0.20))
-                            border.width: 1
-                            border.color: Qt.alpha(Theme.onGlow, !card.applyReady ? 0.22 : (applyArea.containsMouse ? 0.6 : 0.4))
-                            Behavior on color { ColorAnimation { duration: Motion.fast } }
-                            Behavior on border.color { ColorAnimation { duration: Motion.fast } }
-
-                            Text {
-                                id: applyLabel
-                                anchors.centerIn: parent
-                                text: "Apply"
-                                color: card.applyReady ? Theme.cream : Theme.faint
-                                font.family: Theme.font
-                                font.pixelSize: 9.5 * root.s
-                                font.weight: Font.DemiBold
-                                font.letterSpacing: 0.3 * root.s
-                            }
-
-                            MouseArea {
-                                id: applyArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                enabled: card.applyReady
-                                cursorShape: card.applyReady ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: {
-                                    root.apply();
-                                }
-                            }
-                        }
-
-                        Row {
+                        Column {
+                            id: confirmation
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: root.pendingToken.length > 0
-                            spacing: 9 * root.s
+                            anchors.top: parent.top
+                            anchors.margins: 8 * root.s
+                            spacing: 6 * root.s
 
-                            Rectangle {
-                                id: keepBtn
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: keepLabel.implicitWidth + 28 * root.s
-                                height: 28 * root.s
-                                radius: 9 * root.s
-                                color: keepArea.containsMouse ? Theme.vermLit : Theme.verm
-                                Behavior on color { ColorAnimation { duration: Motion.fast } }
+                            Row {
+                                spacing: 8 * root.s
+                                enabled: root.pendingResolveRequestId < 0
 
-                                Text {
-                                    id: keepLabel
-                                    anchors.centerIn: parent
-                                    text: "Keep (" + root.countdown + ")"
-                                    color: Theme.cream
-                                    font.family: Theme.font
-                                    font.pixelSize: 10.5 * root.s
-                                    font.weight: Font.Bold
-                                    font.letterSpacing: 0.3 * root.s
-                                }
-
-                                MouseArea {
-                                    id: keepArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
+                                DisplayAction {
+                                    text: "Keep (" + Math.max(0, root.countdown) + "s)"
+                                    primary: true
                                     onClicked: root.keep()
                                 }
-                            }
 
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: revertLabel.implicitWidth + 24 * root.s
-                                height: 28 * root.s
-                                radius: 9 * root.s
-                                color: revertArea.containsMouse ? Theme.frameBg : "transparent"
-                                border.width: 1
-                                border.color: Theme.hairSoft
-
-                                Text {
-                                    id: revertLabel
-                                    anchors.centerIn: parent
+                                DisplayAction {
                                     text: "Revert"
-                                    color: Theme.subtle
-                                    font.family: Theme.font
-                                    font.pixelSize: 10.5 * root.s
-                                    font.weight: Font.DemiBold
-                                }
-
-                                MouseArea {
-                                    id: revertArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: root.revert()
                                 }
                             }
 
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "reverts automatically if not kept"
-                                color: Theme.faint
-                                font.family: Theme.font
-                                font.pixelSize: 9.5 * root.s
-                                font.weight: Font.Medium
+                            Rectangle {
+                                width: parent.width
+                                height: 3 * root.s
+                                radius: height / 2
+                                color: Qt.alpha(Theme.accentContainerInk, 0.22)
+
+                                Rectangle {
+                                    width: parent.width * Math.max(0, Math.min(1, root.countdown / Math.max(1, root.confirmationDuration)))
+                                    height: parent.height
+                                    radius: parent.radius
+                                    color: Theme.accentContainerInk
+                                }
                             }
                         }
                     }

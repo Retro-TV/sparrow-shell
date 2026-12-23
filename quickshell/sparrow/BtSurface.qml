@@ -259,28 +259,23 @@ PillSurface {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10 * root.s
 
-            Text {
+            ActionButton {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: root.adapter ? root.adapter.enabled === true : false
+                s: root.s
+                compact: true
+                active: root.discovering
                 text: root.discovering ? "Scanning…" : "Scan"
-                color: root.discovering ? Theme.vermLit : Theme.dim
-                font.family: Theme.font
-                font.pixelSize: 9.5 * root.s
-                font.weight: Font.DemiBold
-
-                MouseArea {
-                    anchors.fill: parent
-                    anchors.margins: -6 * root.s
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (!root.adapter)
-                            return;
-                        root.adapter.discovering = !root.adapter.discovering;
-                        if (root.adapter.discovering)
-                            scanTimer.restart();
-                        else
-                            scanTimer.stop();
-                    }
+                glyph: "reboot"
+                variant: "secondary"
+                onClicked: {
+                    if (!root.adapter)
+                        return;
+                    root.adapter.discovering = !root.adapter.discovering;
+                    if (root.adapter.discovering)
+                        scanTimer.restart();
+                    else
+                        scanTimer.stop();
                 }
             }
 
@@ -314,11 +309,12 @@ PillSurface {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 2 * root.s
             text: parent.label
-            color: Theme.secondaryText
+            textFormat: Text.PlainText
+            color: Theme.sectionText
             font.family: Theme.font
-            font.pixelSize: 8.5 * root.s
-            font.weight: Font.DemiBold
-            font.letterSpacing: 1.4 * root.s
+            font.pixelSize: Theme.px(9, root.s, 9)
+            font.weight: Font.Bold
+            font.letterSpacing: 1.3 * root.s
         }
     }
 
@@ -354,66 +350,24 @@ PillSurface {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6 * root.s
 
-            Rectangle {
+            ActionButton {
                 anchors.verticalCenter: parent.verticalCenter
-                width: primaryLabel.implicitWidth + 20 * root.s
-                height: 22 * root.s
-                radius: 7 * root.s
-                color: primaryArea.containsMouse ? Theme.tileBg : "transparent"
-                border.width: 1
-                border.color: primaryArea.containsMouse ? Theme.vermDim : Theme.border
-
-                Text {
-                    id: primaryLabel
-                    anchors.centerIn: parent
-                    text: confirm.connected ? "Disconnect" : "Connect"
-                    color: Theme.cream
-                    font.family: Theme.font
-                    font.pixelSize: 10 * root.s
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 0.3 * root.s
-                }
-
-                MouseArea {
-                    id: primaryArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: confirm.connected
-                        ? root.disconnectDevice(confirm.dev)
-                        : root.connectDevice(confirm.dev)
-                }
+                s: root.s
+                compact: true
+                text: confirm.connected ? "Disconnect" : "Connect"
+                variant: confirm.connected ? "secondary" : "primary"
+                onClicked: confirm.connected
+                    ? root.disconnectDevice(confirm.dev)
+                    : root.connectDevice(confirm.dev)
             }
 
-            Rectangle {
+            ActionButton {
                 anchors.verticalCenter: parent.verticalCenter
-                width: forgetLabel.implicitWidth + 20 * root.s
-                height: 22 * root.s
-                radius: 7 * root.s
-                color: forgetArea.containsMouse
-                    ? Qt.rgba(Theme.verm.r, Theme.verm.g, Theme.verm.b, 0.2)
-                    : Qt.rgba(Theme.verm.r, Theme.verm.g, Theme.verm.b, 0.12)
-                border.width: 1
-                border.color: Qt.rgba(Theme.vermLit.r, Theme.vermLit.g, Theme.vermLit.b, 0.45)
-
-                Text {
-                    id: forgetLabel
-                    anchors.centerIn: parent
-                    text: "Forget"
-                    color: Theme.vermLit
-                    font.family: Theme.font
-                    font.pixelSize: 10 * root.s
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 0.3 * root.s
-                }
-
-                MouseArea {
-                    id: forgetArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.forgetDevice(confirm.dev)
-                }
+                s: root.s
+                compact: true
+                text: "Forget"
+                variant: "danger"
+                onClicked: root.forgetDevice(confirm.dev)
             }
         }
     }
@@ -421,19 +375,39 @@ PillSurface {
     Item {
         id: listFrame
         anchors.top: divider.bottom
-        anchors.topMargin: 6 * root.s
+        anchors.topMargin: 8 * root.s
         anchors.left: parent.left
         anchors.right: parent.right
+        readonly property bool adapterOff: !root.adapter || root.adapter.enabled !== true
         readonly property bool empty: root.connectedRows.length === 0 && root.nearbyRows.length === 0
-        height: empty ? 24 * root.s : Math.min(devCol.implicitHeight, 260 * root.s)
+        height: empty ? btEmpty.implicitHeight : Math.min(devCol.implicitHeight, 260 * root.s)
 
-        Text {
+        EmptyState {
+            id: btEmpty
             visible: listFrame.empty
-            anchors.centerIn: parent
-            text: root.discovering ? "Scanning…" : "No devices found"
-            color: Theme.faint
-            font.family: Theme.font
-            font.pixelSize: 10.5 * root.s
+            anchors.top: parent.top
+            s: root.s
+            compact: true
+            glyph: "bluetooth"
+            title: listFrame.adapterOff
+                ? (root.adapter ? "Bluetooth is off" : "No Bluetooth adapter")
+                : (root.discovering ? "Scanning for devices…" : "No devices found")
+            subtitle: listFrame.adapterOff
+                ? (root.adapter ? "Turn on Bluetooth to connect nearby accessories." : "No Bluetooth hardware detected.")
+                : "Put your accessory in pairing mode and scan."
+            actionLabel: listFrame.adapterOff && root.adapter ? "Turn on"
+                : (!listFrame.adapterOff && !root.discovering ? "Scan again" : "")
+            actionVariant: listFrame.adapterOff ? "primary" : "secondary"
+            onActionTriggered: {
+                if (!root.adapter)
+                    return;
+                if (listFrame.adapterOff) {
+                    root.adapter.enabled = true;
+                } else {
+                    root.adapter.discovering = true;
+                    scanTimer.restart();
+                }
+            }
         }
 
         Flickable {
@@ -540,27 +514,14 @@ PillSurface {
                                         elide: Text.ElideRight
                                     }
 
-                                    Rectangle {
+                                    StatusChip {
                                         id: usbTag
                                         anchors.verticalCenter: parent.verticalCenter
                                         visible: conItem.bt === null
-                                        width: usbLabel.implicitWidth + 8 * root.s
-                                        height: 13 * root.s
-                                        radius: 4 * root.s
-                                        color: "transparent"
-                                        border.width: 1
-                                        border.color: Theme.hair
-
-                                        Text {
-                                            id: usbLabel
-                                            anchors.centerIn: parent
-                                            text: "USB"
-                                            color: Theme.faint
-                                            font.family: Theme.font
-                                            font.pixelSize: 7.5 * root.s
-                                            font.weight: Font.DemiBold
-                                            font.letterSpacing: 1 * root.s
-                                        }
+                                        s: root.s
+                                        text: "USB"
+                                        tone: "muted"
+                                        uppercase: true
                                     }
                                 }
 
@@ -625,7 +586,7 @@ PillSurface {
                                     visible: !conItem.hasBattery
                                     text: conItem.bt && root.rowName(conItem.modelData) === "Unknown device"
                                         ? Names.addressLabel(conItem.bt.address) : "No battery reading"
-                                    color: Theme.faint
+                                    color: Theme.mutedText
                                     font.family: Theme.font
                                     font.pixelSize: 9 * root.s
                                     font.weight: Font.Medium
@@ -720,7 +681,7 @@ PillSurface {
                                     width: parent.width
                                     visible: text.length > 0
                                     text: root.metaFor(devItem.modelData)
-                                    color: Theme.faint
+                                    color: Theme.mutedText
                                     font.family: Theme.font
                                     font.pixelSize: 9.5 * root.s
                                     font.weight: Font.Medium
@@ -751,35 +712,14 @@ PillSurface {
                                     }
                                 }
 
-                                Rectangle {
+                                ActionButton {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: !devItem.isPaired && !devItem.pairing
-                                    radius: 999
-                                    color: pairArea.containsMouse ? Theme.frameBg : Theme.tileBg
-                                    border.width: 1
-                                    border.color: pairArea.containsMouse ? Theme.vermDim : Theme.border
-                                    height: 18 * root.s
-                                    width: pairText.implicitWidth + 16 * root.s
-                                    Behavior on color { ColorAnimation { duration: Motion.fast } }
-                                    Behavior on border.color { ColorAnimation { duration: Motion.fast } }
-
-                                    Text {
-                                        id: pairText
-                                        anchors.centerIn: parent
-                                        text: "Pair"
-                                        color: pairArea.containsMouse ? Theme.cream : Theme.dim
-                                        font.family: Theme.font
-                                        font.pixelSize: 9.5 * root.s
-                                        font.weight: Font.DemiBold
-                                    }
-
-                                    MouseArea {
-                                        id: pairArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.activateDevice(devItem.modelData)
-                                    }
+                                    s: root.s
+                                    compact: true
+                                    text: "Pair"
+                                    variant: "secondary"
+                                    onClicked: root.activateDevice(devItem.modelData)
                                 }
                             }
                         }
@@ -801,6 +741,11 @@ PillSurface {
                     }
                 }
             }
+        }
+
+        ScrollCue {
+            flick: devFlick
+            s: root.s
         }
 
         WheelScroller {

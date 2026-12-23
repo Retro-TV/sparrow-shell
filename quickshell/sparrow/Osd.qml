@@ -383,7 +383,8 @@ Item {
                     height: 12 * root.s
                     sourceSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
                     fillMode: Image.PreserveAspectFit
-                    asynchronous: true
+                    // Icon providers build QPixmaps; doing that on the loader thread crashes Quickshell.
+                    asynchronous: String(source).indexOf("image://") !== 0
                     smooth: true
                     source: root.subjectIcon
                 }

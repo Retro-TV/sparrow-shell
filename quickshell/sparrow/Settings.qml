@@ -22,7 +22,8 @@ SettingsSurface {
         { item: keybindsRow, kind: "nav", surface: "keybinds" },
         { item: idleRow, kind: "nav", surface: "idlelock" },
         { item: apiKeysRow, kind: "nav", surface: "api-keys" },
-        { item: gettingStartedRow, kind: "nav", surface: "getting-started" }
+        { item: gettingStartedRow, kind: "nav", surface: "getting-started" },
+        { item: diagnosticsRow, kind: "nav", surface: "diagnostics" }
     ]
 
     Column {
@@ -161,13 +162,28 @@ SettingsSurface {
             surface: root
             icon: "sparkles"
             name: "Getting Started"
-            last: true
 
             GlyphIcon {
                 width: 16 * root.s
                 height: 16 * root.s
                 name: "chevron-right"
                 color: root.focusRowItem === gettingStartedRow ? Theme.cream : Theme.iconDim
+                stroke: 2.2
+            }
+        }
+
+        SettingsRow {
+            id: diagnosticsRow
+            surface: root
+            icon: "activity"
+            name: "Diagnostics"
+            last: true
+
+            GlyphIcon {
+                width: 16 * root.s
+                height: 16 * root.s
+                name: "chevron-right"
+                color: root.focusRowItem === diagnosticsRow ? Theme.cream : Theme.iconDim
                 stroke: 2.2
             }
         }

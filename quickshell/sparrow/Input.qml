@@ -256,11 +256,12 @@ SettingsSurface {
     }
 
     component GroupLabel: Text {
-        topPadding: 12 * root.s
-        bottomPadding: 4 * root.s
+        topPadding: 10 * root.s
+        bottomPadding: 5 * root.s
+        leftPadding: 4 * root.s
         color: Theme.sectionText
         font.family: Theme.font
-        font.pixelSize: 8.5 * root.s
+        font.pixelSize: Theme.px(9.5, root.s, 9)
         font.weight: Font.Bold
         font.capitalization: Font.AllUppercase
         font.letterSpacing: 1.2 * root.s
@@ -273,31 +274,52 @@ SettingsSurface {
         property string icon: ""
         default property alias control: controls.data
         readonly property bool focused: root.focusRowItem === field
+        readonly property bool highlighted: focusHover.hovered || field.focused
         width: parent ? parent.width : 0
-        height: 30 * root.s + ((focusHover.hovered || focused) && caption.length ? 14 * root.s : 0)
+        height: 36 * root.s + (highlighted && caption.length ? 15 * root.s : 0)
         clip: true
         Behavior on height { NumberAnimation { duration: Motion.fast; easing.type: Easing.OutCubic } }
 
         HoverHandler { id: focusHover; onHoveredChanged: root.reportRowHover(field, hovered) }
         Rectangle {
             anchors.fill: parent
-            anchors.topMargin: 3 * root.s
-            anchors.bottomMargin: 3 * root.s
+            anchors.topMargin: 2 * root.s
+            anchors.bottomMargin: 2 * root.s
             radius: 9 * root.s
-            color: (focusHover.hovered || field.focused) ? Theme.frameBg : "transparent"
+            color: field.highlighted ? Theme.frameBg : "transparent"
+            border.width: field.focused ? 1 : 0
+            border.color: Qt.alpha(Theme.focusRing, 0.45)
+            Behavior on color { ColorAnimation { duration: Motion.fast } }
         }
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.activateRow(field) }
-        GlyphIcon {
-            id: iconItem
-            anchors.left: parent.left; anchors.leftMargin: 9 * root.s; anchors.verticalCenter: parent.verticalCenter
-            visible: field.icon.length > 0; width: 15 * root.s; height: 15 * root.s
-            name: field.icon; color: field.focused ? Theme.cream : Theme.subtle; stroke: 1.8
+        Rectangle {
+            id: iconBadge
+            anchors.left: parent.left; anchors.leftMargin: 8 * root.s; anchors.verticalCenter: parent.verticalCenter
+            visible: field.icon.length > 0; width: 24 * root.s; height: 24 * root.s; radius: 7 * root.s
+            color: field.highlighted ? Qt.alpha(Theme.onGlow, 0.14) : Theme.tileBg
+            border.width: 1; border.color: field.highlighted ? Qt.alpha(Theme.onGlow, 0.38) : Theme.hairSoft
+            Behavior on color { ColorAnimation { duration: Motion.fast } }
+            GlyphIcon {
+                anchors.centerIn: parent
+                width: 14 * root.s; height: 14 * root.s
+                name: field.icon; color: field.highlighted ? Theme.accentText : Theme.iconDim; stroke: 1.8
+            }
         }
         Column {
-            anchors.left: iconItem.visible ? iconItem.right : parent.left; anchors.leftMargin: 9 * root.s
+            anchors.left: iconBadge.visible ? iconBadge.right : parent.left; anchors.leftMargin: 10 * root.s
+            anchors.right: controls.left; anchors.rightMargin: 8 * root.s
             anchors.verticalCenter: parent.verticalCenter; spacing: 2 * root.s
-            Text { text: field.label; color: Theme.cream; font.family: Theme.font; font.pixelSize: 11.5 * root.s; font.weight: Font.Medium }
-            Text { visible: (focusHover.hovered || field.focused) && field.caption.length > 0; text: field.caption; color: Theme.mutedText; font.family: Theme.font; font.pixelSize: 8.5 * root.s }
+            Text {
+                width: parent.width; elide: Text.ElideRight
+                text: field.label; textFormat: Text.PlainText
+                color: Theme.primaryText; font.family: Theme.font; font.pixelSize: Theme.px(12, root.s, 10.5); font.weight: Font.DemiBold
+            }
+            Text {
+                width: parent.width; elide: Text.ElideRight
+                visible: field.highlighted && field.caption.length > 0
+                text: field.caption; textFormat: Text.PlainText
+                color: Theme.mutedText; font.family: Theme.font; font.pixelSize: Theme.px(9.5, root.s, 9)
+            }
         }
         Item {
             id: controls
@@ -311,10 +333,9 @@ SettingsSurface {
         anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
         spacing: 0; clip: true
 
-        SettingsHeader { s: root.s; title: "INPUT"; showBack: true }
+        SettingsHeader { s: root.s; title: "INPUT"; showBack: true; showDivider: true }
         Column {
             anchors.left: parent.left; anchors.right: parent.right
-            anchors.leftMargin: 12 * root.s; anchors.rightMargin: 12 * root.s
             spacing: 0
 
             GroupLabel { text: "Keyboard" }
@@ -324,17 +345,17 @@ SettingsSurface {
                     width: 112 * root.s; height: layoutButton.height + (root.layoutOpen ? layoutList.height + 4 * root.s : 0)
                     Rectangle {
                         id: layoutButton
-                        width: parent.width; height: 24 * root.s; radius: 8 * root.s
-                        color: root.layoutOpen ? Qt.alpha(Theme.onGlow, 0.14) : "transparent"
-                        border.width: 1; border.color: Theme.hairSoft
+                        width: parent.width; height: 26 * root.s; radius: 8 * root.s
+                        color: root.layoutOpen ? Theme.accentContainer : Theme.tileBg
+                        border.width: 1; border.color: root.layoutOpen ? Theme.onGlow : Theme.border
                         DisplayLabel {
                             anchors.left: parent.left; anchors.leftMargin: 8 * root.s; anchors.right: arrow.left
                             anchors.verticalCenter: parent.verticalCenter; s: root.s
                             text: root.prefs.layout ? root.layoutLabel(root.prefs.layout) : ("System · " + (root.activeLayoutName || "locale"))
-                            color: Theme.cream
+                            color: root.layoutOpen ? Theme.accentContainerInk : Theme.primaryText
                         }
-                        GlyphIcon { id: arrow; anchors.right: parent.right; anchors.rightMargin: 6 * root.s; anchors.verticalCenter: parent.verticalCenter; width: 12 * root.s; height: 12 * root.s; name: root.layoutOpen ? "chevron-up" : "chevron-down"; color: Theme.iconDim }
-                        MouseArea { anchors.fill: parent; onClicked: { root.layoutOpen = !root.layoutOpen; root.layoutSearch = ""; } }
+                        GlyphIcon { id: arrow; anchors.right: parent.right; anchors.rightMargin: 6 * root.s; anchors.verticalCenter: parent.verticalCenter; width: 12 * root.s; height: 12 * root.s; name: root.layoutOpen ? "chevron-up" : "chevron-down"; color: root.layoutOpen ? Theme.accentContainerInk : Theme.iconDim }
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { root.layoutOpen = !root.layoutOpen; root.layoutSearch = ""; } }
                     }
                     Column {
                         id: layoutList
@@ -353,33 +374,40 @@ SettingsSurface {
                             }
                             Text {
                                 anchors.left: parent.left; anchors.leftMargin: 8 * root.s; anchors.verticalCenter: parent.verticalCenter
-                                visible: layoutSearchInput.text.length === 0; text: "Search layouts"; color: Theme.faint
+                                visible: layoutSearchInput.text.length === 0; text: "Search layouts"; color: Theme.mutedText
                                 font.family: Theme.font; font.pixelSize: 10 * root.s
                             }
                         }
-                        ListView {
-                            width: parent.width; height: parent.height - 33 * root.s; clip: true
-                            model: root.matchingLayouts
-                            delegate: Rectangle {
-                                id: layoutOption
-                                required property var modelData
-                                width: ListView.view.width; height: 24 * root.s; radius: 6 * root.s
-                                color: layoutHover.hovered ? Theme.frameBg : "transparent"
-                                HoverHandler { id: layoutHover }
-                                Text {
-                                    anchors.left: parent.left; anchors.leftMargin: 8 * root.s; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                                    text: layoutOption.modelData.code ? layoutOption.modelData.label + " · " + layoutOption.modelData.code : layoutOption.modelData.label
-                                    color: Theme.subtle; elide: Text.ElideRight
-                                    font.family: Theme.font; font.pixelSize: 10 * root.s
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: {
-                var next = Object.assign({}, root.prefs); next.layout = layoutOption.modelData.code;
-                root.prefs = next; root.layoutOpen = false; root.save();
+                        Item {
+                            width: parent.width; height: parent.height - 33 * root.s
+                            ListView {
+                                id: layoutListView
+                                anchors.fill: parent; clip: true
+                                model: root.matchingLayouts
+                                delegate: Rectangle {
+                                    id: layoutOption
+                                    required property var modelData
+                                    width: ListView.view.width; height: 24 * root.s; radius: 6 * root.s
+                                    color: layoutHover.hovered ? Theme.frameBg : "transparent"
+                                    HoverHandler { id: layoutHover }
+                                    Text {
+                                        anchors.left: parent.left; anchors.leftMargin: 8 * root.s; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                                        text: layoutOption.modelData.code ? layoutOption.modelData.label + " · " + layoutOption.modelData.code : layoutOption.modelData.label
+                                        textFormat: Text.PlainText
+                                        color: Theme.secondaryText; elide: Text.ElideRight
+                                        font.family: Theme.font; font.pixelSize: Theme.px(10, root.s, 9.5)
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            var next = Object.assign({}, root.prefs); next.layout = layoutOption.modelData.code;
+                                            root.prefs = next; root.layoutOpen = false; root.save();
+                                        }
                                     }
                                 }
                             }
+                            ScrollCue { flick: layoutListView; s: root.s }
                         }
                     }
                 }

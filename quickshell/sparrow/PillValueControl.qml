@@ -22,6 +22,10 @@ Item {
     signal edited(real value)
     signal requestToggle()
 
+    readonly property bool isStudio: Theme.studio
+    readonly property color groupBg: Theme.styleGroupBg
+    readonly property color groupBorder: Theme.styleGroupBorder
+
     width: 196 * root.s
     height: picker.implicitHeight
 
@@ -85,9 +89,9 @@ Item {
         anchors.fill: parent
         visible: root.customEditing
         radius: 8 * root.s
-        color: numberInput.activeFocus ? Theme.frameBg : "transparent"
-        border.width: 1
-        border.color: numberInput.activeFocus ? Qt.alpha(Theme.onGlow, 0.55) : Theme.hairSoft
+        color: numberInput.activeFocus ? Theme.frameBg : root.groupBg
+        border.width: numberInput.activeFocus ? 1.5 : (root.isStudio ? 0 : 1)
+        border.color: numberInput.activeFocus ? Qt.alpha(Theme.onGlow, 0.75) : root.groupBorder
 
         Row {
             anchors.fill: parent
@@ -133,7 +137,7 @@ Item {
                 id: unitText
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.unit
-                color: Theme.faint
+                color: Theme.mutedText
                 font.family: Theme.font
                 font.pixelSize: 9 * root.s
                 font.weight: Font.Medium

@@ -13,6 +13,13 @@ Singleton {
     property var workspaces: []
     property var windows: []
     property var outputs: []
+    property var casts: []
+    property bool castsAvailable: false
+    property int eventGeneration: 0
+    property bool windowStateAvailable: false
+    property bool workspaceStateAvailable: false
+    readonly property var dynamicCasts: casts.filter(cast => cast.is_dynamic_target === true)
+    readonly property string socketPath: Quickshell.env("NIRI_SOCKET")
     readonly property var monitorNumberMap: Mon.monitorNumberAssignments(outputs, displayBindsFile.text())
     readonly property var numberedOutputs: Mon.numberedOutputs(outputs, monitorNumberMap)
     property var boundOutputNames: []
@@ -26,6 +33,7 @@ Singleton {
     // earlier niri-msg process when Process.exec() is called again.
     property var actionQueue: []
     property string activeAction: ""
+    property var activeNativeAction: null
     property string pendingDisplayConfirmationToken: ""
     property int pendingDisplayConfirmationSeconds: 0
     property string lastDesiredMonitorBinds: ""
@@ -251,13 +259,153 @@ Singleton {
     }
 
     function startNextAction() {
-        if (actionProcess.running || actionQueue.length === 0)
+        if (actionProcess.running || activeNativeAction || actionQueue.length === 0)
             return;
 
         var next = actionQueue[0];
         actionQueue = actionQueue.slice(1);
         activeAction = next.description;
-        actionProcess.exec(next.command);
+        if (!next.nativeAction) {
+            actionProcess.exec(next.command);
+            return;
+        }
+
+        if (next.generation !== eventGeneration || !next.valid()) {
+            if (next.done)
+                Qt.callLater(next.done, false, "The target is no longer available.");
+            Qt.callLater(root.startNextAction);
+            return;
+        }
+        activeNativeAction = next;
+        actionTimeout.start();
+        nativeActionSocket.connected = true;
+    }
+
+    function enqueueNativeAction(action, description, valid, done) {
+        if (!socketPath || !valid()) {
+            if (typeof done === "function")
+                Qt.callLater(done, false, "The target is unavailable or unsupported.");
+            return false;
+        }
+        actionQueue = actionQueue.concat([{
+            nativeAction: action, description: description, valid: valid,
+            done: typeof done === "function" ? done : null, generation: eventGeneration
+        }]);
+        startNextAction();
+        return true;
+    }
+
+    function finishNativeAction(ok, message) {
+        var request = activeNativeAction;
+        if (!request)
+            return;
+        activeNativeAction = null;
+        actionTimeout.stop();
+        nativeActionSocket.connected = false;
+        if (request.done)
+            Qt.callLater(request.done, ok, message);
+        Qt.callLater(root.startNextAction);
+    }
+
+    function validId(id) {
+        return Number.isSafeInteger(id) && id > 0;
+    }
+
+    // ref is a stable workspace ID, a workspace name, or {Id: workspaceId}.
+    // A successful reply acknowledges the action; callers observe window state for completion.
+    function moveWindow(id, ref, focus = false, done = null) {
+        let workspaceId = typeof ref === "object" && ref !== null ? ref.Id : ref;
+        if (typeof ref === "string") {
+            const name = ref.toLowerCase();
+            const workspace = workspaces.find(ws => typeof ws.name === "string" && ws.name.toLowerCase() === name);
+            workspaceId = workspace ? workspace.id : null;
+        }
+        return enqueueNativeAction({ MoveWindowToWorkspace: {
+            window_id: id, reference: { Id: workspaceId }, focus: focus
+        } }, "move window to workspace", function() {
+            return root.windowStateAvailable && root.workspaceStateAvailable
+                && root.validId(id) && root.validId(workspaceId) && typeof focus === "boolean"
+                && !!root.windowById(id) && !!root.workspaceById(workspaceId);
+        }, done);
+    }
+
+    function setParkingWorkspaceNamed(workspaceId, named, done = null) {
+        const reference = { Id: workspaceId };
+        const action = named ? { SetWorkspaceName: { name: "parking", workspace: reference } }
+            : { UnsetWorkspaceName: { reference: reference } };
+        return enqueueNativeAction(action, named ? "name parking workspace" : "unname parking workspace", function() {
+            if (!root.workspaceStateAvailable || !root.windowStateAvailable
+                    || !root.validId(workspaceId) || typeof named !== "boolean")
+                return false;
+            const workspace = root.workspaceById(workspaceId);
+            if (!workspace)
+                return false;
+            if (named)
+                return !workspace.name && !root.workspaces.some(ws => ws.name?.toLowerCase() === "parking");
+            return workspace.name === "parking" && root.windowsForWorkspace(workspaceId).length === 0;
+        }, done);
+    }
+
+    function canStopCast(sessionId) {
+        if (!castsAvailable || !validId(sessionId))
+            return false;
+        var streams = casts.filter(cast => cast.session_id === sessionId && cast.kind === "PipeWire");
+        return streams.length > 0 && streams.every(cast => cast.is_dynamic_target === true);
+    }
+
+    function stopCast(sessionId, done = null) {
+        return enqueueNativeAction({ StopCast: { session_id: sessionId } }, "stop cast session",
+            () => root.canStopCast(sessionId), done);
+    }
+
+    function canRetargetCast(streamId) {
+        return castsAvailable && dynamicCasts.length === 1 && validId(streamId)
+            && dynamicCasts[0].kind === "PipeWire" && dynamicCasts[0].stream_id === streamId;
+    }
+
+    function setCastWindow(id, done = null, streamId = null) {
+        var source = streamId === null && dynamicCasts.length === 1 ? dynamicCasts[0].stream_id : streamId;
+        return enqueueNativeAction({ SetDynamicCastWindow: { id: id } }, "retarget cast to window",
+            () => root.canRetargetCast(source) && root.windowStateAvailable
+                && root.validId(id) && !!root.windowById(id), done);
+    }
+
+    function setCastMonitor(name, done = null, streamId = null) {
+        var source = streamId === null && dynamicCasts.length === 1 ? dynamicCasts[0].stream_id : streamId;
+        return enqueueNativeAction({ SetDynamicCastMonitor: { output: name } }, "retarget cast to display",
+            () => root.canRetargetCast(source) && typeof name === "string"
+                && root.outputByName(name)?.enabled === true, done);
+    }
+
+    Socket {
+        id: nativeActionSocket
+        path: root.socketPath
+        onConnectionStateChanged: {
+            if (connected && root.activeNativeAction) {
+                write(JSON.stringify({ Action: root.activeNativeAction.nativeAction }) + "\n");
+                flush();
+            } else if (root.activeNativeAction) {
+                root.finishNativeAction(false, "Niri closed the action connection.");
+            }
+        }
+        onError: root.finishNativeAction(false, "Could not connect to Niri.")
+        parser: SplitParser {
+            onRead: data => {
+                try {
+                    var reply = JSON.parse(data);
+                    root.finishNativeAction(reply?.Ok === "Handled",
+                        reply?.Ok === "Handled" ? "" : "Niri rejected the action.");
+                } catch (e) {
+                    root.finishNativeAction(false, "Niri returned an invalid action reply.");
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: actionTimeout
+        interval: 3000
+        onTriggered: root.finishNativeAction(false, "Niri did not acknowledge the action in time.")
     }
 
     // Takes the stable Niri workspace ID; the current index is resolved at
@@ -468,11 +616,27 @@ Singleton {
     function handleEvent(event) {
         if (event.WorkspacesChanged) {
             workspaces = event.WorkspacesChanged.workspaces || [];
+            workspaceStateAvailable = true;
             refreshOutputs();
         }
 
         else if (event.WindowsChanged) {
             windows = event.WindowsChanged.windows || [];
+            windowStateAvailable = true;
+        }
+
+        else if (event.CastsChanged) {
+            casts = Array.isArray(event.CastsChanged.casts) ? event.CastsChanged.casts : [];
+            castsAvailable = Array.isArray(event.CastsChanged.casts);
+        }
+
+        else if (castsAvailable && event.CastStartedOrChanged?.cast) {
+            const cast = event.CastStartedOrChanged.cast;
+            casts = casts.filter(entry => entry.stream_id !== cast.stream_id).concat([cast]);
+        }
+
+        else if (castsAvailable && event.CastStopped) {
+            casts = casts.filter(entry => entry.stream_id !== event.CastStopped.stream_id);
         }
 
         else if (event.WorkspaceActivated) {
@@ -576,6 +740,12 @@ Singleton {
         onExited: (exitCode, exitStatus) => {
             console.warn("Sparrow Niri: event stream exited with code", exitCode,
                          "status", exitStatus, "; retrying shortly");
+            root.eventGeneration++;
+            root.windowStateAvailable = false;
+            root.workspaceStateAvailable = false;
+            root.castsAvailable = false;
+            root.casts = [];
+            root.finishNativeAction(false, "Niri event connection was lost.");
             eventStreamRestart.start();
         }
 
@@ -663,7 +833,7 @@ Singleton {
                 console.warn("Sparrow Niri: action failed:", root.activeAction,
                              "exit code", exitCode, "status", exitStatus);
 
-            root.startNextAction();
+            Qt.callLater(root.startNextAction);
         }
     }
 

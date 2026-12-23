@@ -8,6 +8,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Widgets
 import "Singletons"
+import "lib/monitors.js" as Mon
 
 /**
  * Wallpaper surface: a filmstrip over the wallpaper directory, rendered as one
@@ -60,8 +61,7 @@ PillSurface {
     /**
      * Miniature of the physical monitor arrangement, shown on the focused tile
      * when more than one screen is connected. Logical rects are fitted into a
-     * small box, keeping their real positions; clicking one sends the pick to
-     * that output only, while a tap on the tile itself keeps meaning all.
+     * small box, keeping their real positions and highlighting the Apply target.
      */
     readonly property var monMap: {
         var scr = Quickshell.screens;
@@ -127,8 +127,18 @@ PillSurface {
      */
     property bool hintShown: false
 
-    /** Output name under the pointer in the focused tile's screen picker, "" when none. */
-    property string monHover: ""
+    // Null means no chip is highlighted. An empty target applies to all screens.
+    property var highlightedOutput: null
+    readonly property var applyTargets: [{ name: "", label: Quickshell.screens.length > 1 ? "All displays" : "This display" }]
+        .concat(monMap.tiles.map(function (tile) {
+            var output = Niri.outputByName(tile.name);
+            var number = Niri.monitorNumberForOutput(tile.name);
+            return { name: tile.name, label: number > 0
+                ? number + " · " + (output?.model || tile.name) : tile.name };
+        }).sort(function (a, b) {
+            return (Niri.monitorNumberForOutput(a.name) || 999) - (Niri.monitorNumberForOutput(b.name) || 999)
+                || a.name.localeCompare(b.name);
+        }))
 
     /**
      * Preview arming: playback and the dimension probe only start once the
@@ -219,18 +229,23 @@ PillSurface {
         }
     }
 
-    function activate() {
+    function activate(output = "") {
         if (focusIndex < 0 || focusIndex >= itemCount)
             return;
+        if (!Walls.canApplyTo(output)) {
+            Walls.applyStatus = "That display is no longer available.";
+            return;
+        }
         var entry = items[focusIndex];
         if (entry.image !== undefined) {
             if (dlProc.running)
                 return;
             dlProc.target = entry.image;
+            dlProc.output = output;
             dlProc.command = ["bash", root.searchScript, "download", entry.image];
             dlProc.running = true;
         } else {
-            Walls.apply(entry.path);
+            Walls.apply(entry.path, output);
         }
     }
 
@@ -446,6 +461,7 @@ PillSurface {
     Process {
         id: dlProc
         property string target: ""
+        property string output: ""
         property string failed: ""
         property string savedPath: ""
         stdout: StdioCollector {
@@ -455,7 +471,7 @@ PillSurface {
             if (exitCode === 0 && savedPath.length) {
                 failed = "";
                 Walls.refresh();
-                Walls.apply(savedPath);
+                Walls.apply(savedPath, output);
                 root.exitSearch();
             } else {
                 failed = target;
@@ -619,7 +635,7 @@ PillSurface {
         anchors.top: parent.top
         anchors.topMargin: 38 * root.s
         text: "CATEGORY"
-        color: Theme.faint
+        color: Theme.mutedText
         font.family: Theme.font
         font.pixelSize: 8 * root.s
         font.weight: Font.DemiBold
@@ -646,7 +662,7 @@ PillSurface {
         anchors.leftMargin: 22 * root.s
         anchors.verticalCenter: categoryCaption.verticalCenter
         text: "CONTENT"
-        color: Theme.faint
+        color: Theme.mutedText
         font.family: Theme.font
         font.pixelSize: 8 * root.s
         font.weight: Font.DemiBold
@@ -679,7 +695,7 @@ PillSurface {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: "SORT"
-            color: Theme.faint
+            color: Theme.mutedText
             font.family: Theme.font
             font.pixelSize: 8 * root.s
             font.weight: Font.DemiBold
@@ -702,7 +718,7 @@ PillSurface {
             visible: Flags.wallhavenSorting === "toplist"
             anchors.verticalCenter: parent.verticalCenter
             text: "PERIOD"
-            color: Theme.faint
+            color: Theme.mutedText
             font.family: Theme.font
             font.pixelSize: 8 * root.s
             font.weight: Font.DemiBold
@@ -735,7 +751,7 @@ PillSurface {
             id: fchipText
             anchors.centerIn: parent
             text: fchip.label
-            color: root.kindFilter === fchip.kind ? Theme.cream : Theme.faint
+            color: root.kindFilter === fchip.kind ? Theme.cream : Theme.secondaryText
             font.family: Theme.font
             font.pixelSize: 9.5 * root.s
             font.weight: Font.DemiBold
@@ -823,7 +839,7 @@ PillSurface {
                 ? "BUILT-IN  /  Sparrow Default"
                 : "PERSONAL  /  " + Walls.wpDir
             elide: Text.ElideMiddle
-            color: folderHover.hovered ? Theme.subtle : Theme.faint
+            color: folderHover.hovered ? Theme.subtle : Theme.mutedText
             font.family: Theme.font
             font.pixelSize: 9.5 * root.s
             Behavior on color { ColorAnimation { duration: Motion.fast } }
@@ -859,7 +875,7 @@ PillSurface {
                 visible: dirField.text.length === 0
                 text: Walls.wpDir
                 elide: Text.ElideMiddle
-                color: Theme.faint
+                color: Theme.mutedText
                 font.family: Theme.font
                 font.pixelSize: 11 * root.s
             }
@@ -882,6 +898,7 @@ PillSurface {
     }
 
     Repeater {
+        id: wallpaperTiles
         model: root.items
 
         delegate: Item {
@@ -939,7 +956,7 @@ PillSurface {
             width: root.slotLerp(root.slotW, ao) * root.s
             height: root.slotLerp(root.slotH, ao) * root.s
             x: root.width / 2 + root.offsetX(off) - width / 2
-            y: root.searching ? (root.height + 110 * root.s - height) / 2 : (root.height - height) / 2
+            y: (root.height + (root.searching ? 96 * root.s : -14 * root.s) - height) / 2
             z: 10 - ao
             visible: ao <= 5
             opacity: edgeFade * (ao <= 4 ? 1 : Math.max(0, 5 - ao))
@@ -1160,83 +1177,36 @@ PillSurface {
                 onClicked: if (!tile.focused) root.focusIndex = tile.index
             }
 
-            /**
-             * Per-screen picker riding the focused tile's upper right corner.
-             * Hovering a screen rect names it in the backing pill and lights
-             * it, so the miniature reads as "send this pick to that monitor"
-             * without a legend. Sits above the tile's press area, so a click
-             * here never reaches the trash HeatHold underneath.
-             */
             Rectangle {
-                id: monPick
-
-                property string hoverOut: ""
-
-                onHoverOutChanged: if (tile.focused) root.monHover = hoverOut
-
-                visible: tile.focused && !tile.remote && root.monMap.tiles.length > 0
+                visible: tile.focused && root.monMap.tiles.length > 0
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.margins: 5 * root.s
-                width: hoverLabel.width + screenRects.width + 12 * root.s
-                height: screenRects.height + 8 * root.s
+                width: root.monMap.w + 10 * root.s
+                height: root.monMap.h + 8 * root.s
                 radius: 6 * root.s
-                color: Qt.rgba(0, 0, 0, 0.62)
-
-                Behavior on width { NumberAnimation { duration: Motion.fast } }
-
-                Text {
-                    id: hoverLabel
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.right: screenRects.left
-                    anchors.rightMargin: monPick.hoverOut.length > 0 ? 6 * root.s : 0
-                    width: monPick.hoverOut.length > 0 ? implicitWidth : 0
-                    clip: true
-                    text: monPick.hoverOut
-                    color: Theme.cream
-                    font.family: Theme.font
-                    font.pixelSize: 9 * root.s
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 0.3 * root.s
-                }
+                color: Qt.alpha(Theme.cardBot, 0.88)
 
                 Item {
-                    id: screenRects
-                    anchors.right: parent.right
-                    anchors.rightMargin: 5 * root.s
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.centerIn: parent
                     width: root.monMap.w
                     height: root.monMap.h
 
                     Repeater {
                         model: root.monMap.tiles
-
                         delegate: Rectangle {
-                            id: mrect
+                            id: screenTile
                             required property var modelData
-
-                            x: mrect.modelData.x + 0.75 * root.s
-                            y: mrect.modelData.y + 0.75 * root.s
-                            width: Math.max(2, mrect.modelData.w - 1.5 * root.s)
-                            height: Math.max(2, mrect.modelData.h - 1.5 * root.s)
+                            readonly property bool highlighted: root.highlightedOutput === ""
+                                || root.highlightedOutput === modelData.name
+                            x: modelData.x + 0.75 * root.s
+                            y: modelData.y + 0.75 * root.s
+                            width: Math.max(2, modelData.w - 1.5 * root.s)
+                            height: Math.max(2, modelData.h - 1.5 * root.s)
                             radius: 3 * root.s
-                            color: monHover.hovered ? Qt.alpha(Theme.vermLit, 0.45) : Qt.rgba(1, 1, 1, 0.10)
+                            color: highlighted ? Theme.accentContainer : Theme.frameBg
                             border.width: 1
-                            border.color: monHover.hovered ? Theme.vermLit : Qt.rgba(1, 1, 1, 0.35)
-
-                            Behavior on color { ColorAnimation { duration: Motion.fast } }
-                            Behavior on border.color { ColorAnimation { duration: Motion.fast } }
-
-                            HoverHandler {
-                                id: monHover
-                                onHoveredChanged: monPick.hoverOut = hovered ? mrect.modelData.name : (monPick.hoverOut === mrect.modelData.name ? "" : monPick.hoverOut)
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: Walls.apply(tile.modelData.path, mrect.modelData.name)
-                            }
+                            border.color: highlighted ? Theme.onGlow : Theme.hairSoft
                         }
                     }
                 }
@@ -1261,7 +1231,7 @@ PillSurface {
                 return "no still wallpapers";
             return "No wallpapers in " + Walls.wpDir;
         }
-        color: Theme.faint
+        color: Theme.mutedText
         font.family: Theme.font
         font.pixelSize: 10.5 * root.s
     }
@@ -1270,91 +1240,124 @@ PillSurface {
         anchors.centerIn: parent
         visible: searchProc.running
         text: "searching…"
-        color: Theme.faint
+        color: Theme.mutedText
         font.family: Theme.font
         font.pixelSize: 10.5 * root.s
     }
 
-    component HintKey: Row {
-        id: hk
-
-        property string key: ""
-        property string caption: ""
-
-        spacing: 5 * root.s
-
-        Rectangle {
-            anchors.verticalCenter: parent.verticalCenter
-            width: keyText.implicitWidth + 11 * root.s
-            height: keyText.implicitHeight + 6 * root.s
-            radius: 5 * root.s
-            color: Theme.frameBg
-            border.width: 1
-            border.color: Theme.hairSoft
-
-            Text {
-                id: keyText
-                anchors.centerIn: parent
-                text: hk.key
-                color: Theme.cream
-                font.family: Theme.font
-                font.pixelSize: 8.5 * root.s
-                font.weight: Font.DemiBold
-                font.letterSpacing: 0.5 * root.s
-            }
-        }
-
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            text: hk.caption
-            color: Theme.faint
-            font.family: Theme.font
-            font.pixelSize: 9.5 * root.s
-            font.weight: Font.Medium
-            font.letterSpacing: 0.3 * root.s
-        }
-    }
-
-    /**
-     * Gesture legend: keycap chips for tap / corner / hold instead of one grey
-     * text line. Hovering a screen rect swaps the whole legend for a single
-     * "set on <output> only" caption, so the corner action explains itself the
-     * moment it is about to happen.
-     */
     Item {
-        anchors.horizontalCenter: parent.horizontalCenter
+        id: footer
+        anchors.left: parent.left
+        anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 9 * root.s
-        width: hintLegend.width
-        height: hintLegend.height
-        visible: root.itemCount > 0 && !root.searching
-        opacity: (root.hintShown || root.monHover.length > 0) ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Motion.standard } }
-
-        Row {
-            id: hintLegend
-            spacing: 14 * root.s
-            visible: root.monHover.length === 0
-
-            HintKey { key: "tap"; caption: root.monMap.tiles.length > 0 ? "set all" : "set" }
-            HintKey { visible: root.monMap.tiles.length > 0; key: "corner"; caption: "one screen" }
-            HintKey {
-                visible: root.focusIndex < 0 || root.focusIndex >= root.localItems.length
-                    || !root.localItems[root.focusIndex].builtIn
-                key: "hold"
-                caption: "delete"
-            }
-        }
+        anchors.margins: 12 * root.s
+        anchors.bottomMargin: 7 * root.s
+        height: 24 * root.s
+        z: 25
+        visible: root.itemCount > 0 && !root.editingDir
 
         Text {
-            anchors.centerIn: parent
-            visible: root.monHover.length > 0
-            text: "set on " + root.monHover + " only"
-            color: Theme.cream
+            id: applyLabel
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Apply to"
+            color: Theme.secondaryText
             font.family: Theme.font
             font.pixelSize: 10 * root.s
             font.weight: Font.DemiBold
-            font.letterSpacing: 0.4 * root.s
+        }
+
+        Flickable {
+            id: targetStrip
+            anchors.left: applyLabel.right
+            anchors.leftMargin: 7 * root.s
+            anchors.right: footerHint.left
+            anchors.rightMargin: 8 * root.s
+            height: parent.height
+            contentWidth: targets.width
+            contentHeight: height
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+
+            Row {
+                id: targets
+                spacing: 5 * root.s
+
+                Repeater {
+                    model: root.applyTargets
+                    delegate: Button {
+                        id: target
+                        required property var modelData
+                        readonly property bool targetHighlighted: hovered || activeFocus
+                        Accessible.name: modelData.name.length
+                            ? "Apply to " + Mon.displayName(Niri.outputByName(modelData.name),
+                                Niri.monitorNumberForOutput(modelData.name), modelData.name)
+                            : "Apply to " + modelData.label
+                        text: modelData.label
+                        hoverEnabled: true
+                        activeFocusOnTab: true
+                        enabled: !dlProc.running
+                        width: Math.min(132 * root.s, implicitWidth)
+                        height: targetStrip.height
+                        horizontalPadding: 8 * root.s
+
+                        onTargetHighlightedChanged: {
+                            if (targetHighlighted)
+                                root.highlightedOutput = modelData.name;
+                            else if (root.highlightedOutput === modelData.name)
+                                root.highlightedOutput = null;
+                        }
+                        onActiveFocusChanged: if (activeFocus) {
+                            if (x < targetStrip.contentX)
+                                targetStrip.contentX = x;
+                            else if (x + width > targetStrip.contentX + targetStrip.width)
+                                targetStrip.contentX = x + width - targetStrip.width;
+                        }
+
+                        onClicked: root.activate(modelData.name)
+                        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) target.click(); }
+                        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) target.click(); }
+
+                        contentItem: Text {
+                            text: target.text
+                            elide: Text.ElideRight
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            color: target.targetHighlighted ? Theme.accentContainerInk : Theme.secondaryText
+                            font.family: Theme.font
+                            font.pixelSize: 10 * root.s
+                            font.weight: Font.DemiBold
+                        }
+
+                        background: Rectangle {
+                            radius: 7 * root.s
+                            color: target.targetHighlighted ? Theme.accentContainer : Theme.frameBg
+                            opacity: target.down ? 0.75 : 1
+                            border.width: 1
+                            border.color: target.activeFocus ? Theme.onGlow : Theme.hairSoft
+                        }
+                    }
+                }
+            }
+        }
+
+        Text {
+            id: footerHint
+            readonly property var focusedTile: wallpaperTiles.itemAt(root.focusIndex)
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, parent.width * 0.36)
+            elide: Text.ElideRight
+            text: dlProc.running ? "Downloading…"
+                : root.searching && dlProc.failed.length > 0 && focusedTile?.modelData.image === dlProc.failed
+                    ? "Download failed"
+                : Walls.applyStatus || (root.hintShown && !root.searching
+                    ? (focusedTile?.builtIn === false ? "Hold · Move to Trash" : "Click · Apply to all")
+                    : "")
+            color: focusedTile && focusedTile.hold > 0 ? Theme.danger : Theme.mutedText
+            font.family: Theme.font
+            font.pixelSize: 9.5 * root.s
         }
     }
 

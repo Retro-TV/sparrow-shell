@@ -922,9 +922,16 @@ def _safe_display_outputs(content: str) -> bool:
         index += 1
         if body and body[0] == "    off":
             body = body[1:]
-        has_focus_at_startup = len(body) == 5 and body[3] == "    focus-at-startup"
-        position_index = 4 if has_focus_at_startup else 3
-        if len(body) not in (4, 5) or (len(body) == 5 and not has_focus_at_startup) or not mode_re.fullmatch(body[0]) or not scale_re.fullmatch(body[1]) or not transform_re.fullmatch(body[2]) or not position_re.fullmatch(body[position_index]):
+        if len(body) < 4:
+            return False
+        options = body[3:-1]
+        has_focus_at_startup = bool(options and options[0] == "    focus-at-startup")
+        if has_focus_at_startup:
+            options = options[1:]
+        if options not in ([], ["    variable-refresh-rate"], ["    variable-refresh-rate on-demand=true"]):
+            return False
+        if not (mode_re.fullmatch(body[0]) and scale_re.fullmatch(body[1])
+                and transform_re.fullmatch(body[2]) and position_re.fullmatch(body[-1])):
             return False
         if has_focus_at_startup:
             focus_at_startup_count += 1

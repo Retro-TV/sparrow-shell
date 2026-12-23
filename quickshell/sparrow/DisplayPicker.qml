@@ -52,7 +52,7 @@ Item {
             visible: pick.labelWidth > 0
             text: pick.label
             elide: Text.ElideRight
-            color: Theme.faint
+            color: Theme.secondaryText
             font.family: Theme.font
             font.pixelSize: 10.5 * pick.s
             font.weight: Font.Medium

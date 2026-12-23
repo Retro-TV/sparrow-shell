@@ -43,6 +43,9 @@ Item {
         "layers": { d: "M12.8 2.2a2 2 0 0 0-1.6 0L2.6 6.1a1 1 0 0 0 0 1.8l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9a1 1 0 0 0 0-1.8z M2 17.6l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9 M2 12.6l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9", fill: false },
         "mouse": { d: "M12 2a6 6 0 0 0-6 6v8a6 6 0 0 0 12 0V8a6 6 0 0 0-6-6z M12 6v3.5", fill: false },
         "keyboard": { d: "M2.5 6h19a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-19a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z M6 10h.01 M10 10h.01 M14 10h.01 M18 10h.01 M7.5 14h9", fill: false },
+        "arrow-down-up": { d: "M7 4v16 M3 16l4 4 4-4 M17 20V4 M13 8l4-4 4 4", fill: false },
+        "pen-tool": { d: "M12 19l7-7 3 3-7 7z M18 13l-1.5-7.5L2 2l3.5 14.5L13 18z M2 2l7.6 7.6 M11 9a2 2 0 1 0 0 4a2 2 0 1 0 0-4z", fill: false },
+        "mouse-pointer-2": { d: "M4 4l7 17 2.5-7.5L21 11z", fill: false },
         "download": { d: "M12 3v12 M7.5 10.5l4.5 4.5 4.5-4.5 M5 21h14", fill: false },
         "monitor": { d: "M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-16a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z M8 21h8 M12 17v4 M7 13c1.5-4 3-4 5-1s3.5 2 5-2", fill: false },
         "pill": { d: "M8 4h8a8 8 0 0 1 0 16H8A8 8 0 0 1 8 4z M12 4v16", fill: false },
@@ -81,9 +84,13 @@ Item {
         "ethernet": { d: "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 5 5z M8 19h8 M12 16v3 M8 8.5v3.5 M12 8.5v3.5 M16 8.5v3.5", fill: false },
         "bluetooth": { d: "M12 2.8v18.4 M12 2.8l5.2 4.6-10.4 9 M12 21.2l5.2-4.6-10.4-9", fill: false },
         "inbox": { d: "M6 16v-5a6 6 0 0 1 12 0v5 M4 16h16 M10.5 20a1.8 1.8 0 0 0 3 0", fill: false },
+        "usb": { d: "M8 10V3.5h8V10 M10.6 6.2v.9 M13.4 6.2v.9 M6 10h12v6.5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4z", fill: false },
+        "cast": { d: "M3 8V6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14 M3 12a7 7 0 0 1 7 7 M3 15.5A3.5 3.5 0 0 1 6.5 19 M3 19h.01", fill: false },
+        "activity": { d: "M3 12h4l3-8 4.5 16 2.5-8h4", fill: false },
         "bolt": { d: "M13 2 4 13.5h6.5L11 22l9-11.5h-6.5z", fill: false },
         "hotspot": { d: "M12 12a1.3 1.3 0 1 0 0.01 0 M8.8 8.5A5 5 0 0 0 8.8 15.5 M15.2 8.5A5 5 0 0 1 15.2 15.5 M6 6A9 9 0 0 0 6 18 M18 6A9 9 0 0 1 18 18", fill: false },
         "cog": { d: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z", fill: false },
+        "pin": { d: "M9 4h6 M10 4v6l-3 3v2h10v-2l-3-3V4 M12 15v5", fill: false },
         "clock": { d: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3.5 2", fill: false },
         "cursor": { d: "M5 3l6 16 2-6 6-2L5 3z", fill: false },
         "video": { d: "M3 7.5a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 15 7.5v9A1.5 1.5 0 0 1 13.5 18h-9A1.5 1.5 0 0 1 3 16.5z M15 10l6-3v10l-6-3z", fill: false },
@@ -91,7 +98,16 @@ Item {
         "gamepad": { d: "M7 11h4 M9 9v4 M15.5 10h.01 M17.5 13h.01 M17 7H7a5 5 0 0 0-5 5l-.9 4.5A2.4 2.4 0 0 0 5.7 18L8 15h8l2.3 3a2.4 2.4 0 0 0 4.6-1.5L22 12a5 5 0 0 0-5-5z", fill: false }
     })
 
-    readonly property var g: glyphs[name] !== undefined ? glyphs[name] : ({ d: "", fill: false })
+    readonly property var fallbackGlyph: ({
+        d: "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z M9.8 9.6a2.2 2.2 0 1 1 3.7 1.6c-.8.7-1.5 1.1-1.5 2.1 M12 16.5h.01",
+        fill: false
+    })
+
+    readonly property bool hasGlyph: root.name.length > 0 && Object.prototype.hasOwnProperty.call(root.glyphs, root.name)
+    readonly property bool isFallback: root.name.length > 0 && !root.hasGlyph
+    readonly property var g: root.hasGlyph
+        ? root.glyphs[root.name]
+        : (root.isFallback ? root.fallbackGlyph : ({ d: "", fill: false }))
 
     Shape {
         id: glyph

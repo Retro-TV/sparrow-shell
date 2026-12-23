@@ -417,66 +417,31 @@ PillSurface {
         width: parent.width
         spacing: 0
 
-        Item {
-            width: parent.width
-            height: 22 * root.s
-            Row {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 0
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "KEYBINDS"
-                    color: Theme.subtle
-                    font.family: Theme.font
-                    font.pixelSize: 10 * root.s
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 1.6 * root.s
-                }
-            }
-            GlyphIcon {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: 16 * root.s
-                height: 16 * root.s
-                name: "chevron-left"
-                color: Theme.iconDim
-                stroke: 2.2
-            }
-            Rectangle {
+        SettingsHeader {
+            s: root.s
+            title: "KEYBINDS"
+            showBack: true
+            showDivider: true
+
+            ActionButton {
                 id: resetAll
-                anchors.right: parent.right
-                anchors.rightMargin: 25 * root.s
-                anchors.verticalCenter: parent.verticalCenter
-                width: root.confirmResetAll ? 88 * root.s : 50 * root.s
-                height: 22 * root.s
-                radius: 7 * root.s
-                color: resetAllArea.containsMouse ? Qt.alpha(Theme.verm, 0.22) : Theme.frameBg
-                border.width: 1
-                border.color: root.confirmResetAll ? Theme.vermLit : Theme.hairSoft
-                Text {
-                    anchors.centerIn: parent
-                    text: root.confirmResetAll ? "Confirm reset" : "Reset"
-                    color: root.confirmResetAll ? Theme.vermLit : Theme.primaryText
-                    font.family: Theme.font
-                    font.pixelSize: 9 * root.s
-                    font.weight: Font.DemiBold
-                }
-                MouseArea {
-                    id: resetAllArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.resetAll()
-                }
+                s: root.s
+                compact: true
+                text: root.confirmResetAll ? "Confirm reset" : "Reset"
+                variant: root.confirmResetAll ? "danger" : "secondary"
+                onClicked: root.resetAll()
             }
         }
 
         Item { width: 1; height: 8 * root.s }
 
-        Flickable {
+        Item {
             width: parent.width
             height: Math.min(350 * root.s, groups.height)
+
+        Flickable {
+            id: kbFlick
+            anchors.fill: parent
             clip: true
             contentHeight: groups.height
             boundsBehavior: Flickable.StopAtBounds
@@ -626,11 +591,12 @@ PillSurface {
                     height: 18 * root.s
                     verticalAlignment: Text.AlignVCenter
                     text: "DEFAULT APPS"
+                    textFormat: Text.PlainText
                     color: Theme.sectionText
                     font.family: Theme.font
-                    font.pixelSize: 8.5 * root.s
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 1 * root.s
+                    font.pixelSize: Theme.px(9.5, root.s, 9)
+                    font.weight: Font.Bold
+                    font.letterSpacing: 1.1 * root.s
                 }
                 Repeater {
                     model: root.appRoles
@@ -638,46 +604,74 @@ PillSurface {
                         id: appRoleRow
                         required property var modelData
                         width: groups.width
-                        height: 42 * root.s
+                        height: 44 * root.s
                         readonly property string selectedId: root.apps[modelData.id] || modelData.fallback
                         readonly property var selectedApp: root.appForId(selectedId)
                         Rectangle {
                             anchors.fill: parent
-                            radius: 8 * root.s
-                            color: roleHover.containsMouse ? Qt.alpha(Theme.cream, 0.035) : "transparent"
+                            radius: 9 * root.s
+                            color: roleHover.containsMouse ? Theme.frameBg : Theme.tileBg
+                            border.width: 1
+                            border.color: roleHover.containsMouse ? Theme.frameBorder : Theme.hairSoft
+                            Behavior on color { ColorAnimation { duration: Motion.fast } }
                         }
-                        Image {
-                            id: roleIcon
+                        Rectangle {
+                            id: roleIconTile
                             anchors.left: parent.left
                             anchors.leftMargin: 8 * root.s
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 21 * root.s
-                            height: 21 * root.s
-                            source: appRoleRow.selectedApp.icon ? Quickshell.iconPath(appRoleRow.selectedApp.icon, true) : ""
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
+                            width: 28 * root.s
+                            height: 28 * root.s
+                            radius: 7 * root.s
+                            color: Theme.frameBg
+                            border.width: 1
+                            border.color: Theme.hairSoft
+
+                            Image {
+                                id: roleIcon
+                                anchors.centerIn: parent
+                                width: 19 * root.s
+                                height: 19 * root.s
+                                source: appRoleRow.selectedApp.icon ? Quickshell.iconPath(appRoleRow.selectedApp.icon, true) : ""
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                visible: status === Image.Ready && source != ""
+                            }
+
+                            GlyphIcon {
+                                anchors.centerIn: parent
+                                visible: !roleIcon.visible
+                                width: 15 * root.s
+                                height: 15 * root.s
+                                name: appRoleRow.modelData.id === "terminal" ? "keyboard" : "app-window"
+                                color: Theme.iconDim
+                                stroke: 1.8
+                            }
                         }
                         Column {
-                            anchors.left: roleIcon.right
+                            anchors.left: roleIconTile.right
                             anchors.leftMargin: 9 * root.s
                             anchors.right: chordChip.left
-                            anchors.rightMargin: 9 * root.s
+                            anchors.rightMargin: 8 * root.s
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 1 * root.s
                             Text {
                                 width: parent.width
                                 text: appRoleRow.modelData.label
-                                color: Theme.cream
+                                textFormat: Text.PlainText
+                                color: Theme.primaryText
                                 font.family: Theme.font
-                                font.pixelSize: 10.5 * root.s
+                                font.pixelSize: Theme.px(11.5, root.s, 10.5)
+                                font.weight: Font.DemiBold
                                 elide: Text.ElideRight
                             }
                             Text {
                                 width: parent.width
                                 text: appRoleRow.selectedApp.name
+                                textFormat: Text.PlainText
                                 color: Theme.secondaryText
                                 font.family: Theme.font
-                                font.pixelSize: 9 * root.s
+                                font.pixelSize: Theme.px(9.5, root.s, 9)
                                 elide: Text.ElideRight
                             }
                         }
@@ -713,31 +707,16 @@ PillSurface {
                                 onClicked: root.beginRoleCapture(appRoleRow.modelData.id)
                             }
                         }
-                        Rectangle {
+                        ActionButton {
                             id: changeApp
                             anchors.right: parent.right
-                            anchors.rightMargin: 4 * root.s
+                            anchors.rightMargin: 6 * root.s
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 48 * root.s
-                            height: 23 * root.s
-                            radius: 6 * root.s
-                            color: changeArea.containsMouse ? Qt.alpha(Theme.vermLit, 0.14) : "transparent"
-                            border.width: 1
-                            border.color: Theme.hairSoft
-                            Text {
-                                anchors.centerIn: parent
-                                text: "Change"
-                                color: Theme.cream
-                                font.family: Theme.font
-                                font.pixelSize: 8.5 * root.s
-                            }
-                            MouseArea {
-                                id: changeArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.openPicker("role:" + appRoleRow.modelData.id)
-                            }
+                            s: root.s
+                            compact: true
+                            text: "Change"
+                            variant: "secondary"
+                            onClicked: root.openPicker("role:" + appRoleRow.modelData.id)
                         }
                         MouseArea {
                             id: roleHover
@@ -1019,10 +998,13 @@ PillSurface {
                         text: "No display shortcuts assigned"
                         color: Theme.mutedText
                         font.family: Theme.font
-                        font.pixelSize: 9 * root.s
+                        font.pixelSize: Theme.px(9.5, root.s, 9)
                     }
                 }
             }
+        }
+        ScrollCue { flick: kbFlick; s: root.s }
+        WheelScroller { anchors.fill: parent; s: root.s; flick: kbFlick }
         }
         Text {
             width: parent.width
@@ -1084,62 +1066,80 @@ PillSurface {
                     Text { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; text: "Search installed applications"; color: Theme.mutedText; font: parent.font; visible: parent.text.length === 0 }
                 }
             }
-            ListView {
-                id: appList
+            Item {
                 width: parent.width
                 height: Math.max(60 * root.s, parent.height - 78 * root.s)
-                clip: true
-                model: root.appResults
-                spacing: 2 * root.s
-                boundsBehavior: Flickable.StopAtBounds
-                delegate: Item {
-                    id: appChoice
-                    required property var modelData
-                    width: ListView.view.width
-                    height: 37 * root.s
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 7 * root.s
-                        color: appChoiceArea.containsMouse ? Qt.alpha(Theme.vermLit, 0.15) : "transparent"
-                    }
-                    Image {
-                        id: choiceIcon
-                        anchors.left: parent.left
-                        anchors.leftMargin: 8 * root.s
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 22 * root.s
-                        height: 22 * root.s
-                        source: appChoice.modelData.icon ? Quickshell.iconPath(appChoice.modelData.icon, true) : ""
-                        fillMode: Image.PreserveAspectFit
+
+                ListView {
+                    id: appList
+                    anchors.fill: parent
+                    clip: true
+                    model: root.appResults
+                    spacing: 2 * root.s
+                    boundsBehavior: Flickable.StopAtBounds
+                    delegate: Item {
+                        id: appChoice
+                        required property var modelData
+                        width: ListView.view.width
+                        height: 37 * root.s
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 7 * root.s
+                            color: appChoiceArea.containsMouse ? Theme.frameBg : "transparent"
+                        }
+                        Image {
+                            id: choiceIcon
+                            anchors.left: parent.left
+                            anchors.leftMargin: 8 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 22 * root.s
+                            height: 22 * root.s
+                            source: appChoice.modelData.icon ? Quickshell.iconPath(appChoice.modelData.icon, true) : ""
+                            fillMode: Image.PreserveAspectFit
+                            visible: status === Image.Ready && source != ""
+                        }
+                        GlyphIcon {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: !choiceIcon.visible
+                            width: 18 * root.s
+                            height: 18 * root.s
+                            name: "app-window"
+                            color: Theme.iconDim
+                            stroke: 1.8
+                        }
+                        Text {
+                            anchors.left: choiceIcon.right
+                            anchors.leftMargin: 10 * root.s
+                            anchors.right: parent.right
+                            anchors.rightMargin: 8 * root.s
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: appChoice.modelData.name
+                            textFormat: Text.PlainText
+                            color: Theme.primaryText
+                            font.family: Theme.font
+                            font.pixelSize: Theme.px(10.5, root.s, 9.5)
+                            elide: Text.ElideRight
+                        }
+                        MouseArea {
+                            id: appChoiceArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.chooseApp(appChoice.modelData)
+                        }
                     }
                     Text {
-                        anchors.left: choiceIcon.right
-                        anchors.leftMargin: 10 * root.s
-                        anchors.right: parent.right
-                        anchors.rightMargin: 8 * root.s
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: appChoice.modelData.name
-                        color: Theme.cream
+                        anchors.centerIn: parent
+                        visible: root.appResults.length === 0
+                        text: "No installed applications found"
+                        color: Theme.secondaryText
                         font.family: Theme.font
-                        font.pixelSize: 10 * root.s
-                        elide: Text.ElideRight
-                    }
-                    MouseArea {
-                        id: appChoiceArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.chooseApp(appChoice.modelData)
+                        font.pixelSize: Theme.px(9.5, root.s, 9)
                     }
                 }
-                Text {
-                    anchors.centerIn: parent
-                    visible: root.appResults.length === 0
-                    text: "No installed applications found"
-                    color: Theme.secondaryText
-                    font.family: Theme.font
-                    font.pixelSize: 9 * root.s
-                }
+                ScrollCue { flick: appList; s: root.s }
             }
             Rectangle {
                 width: 64 * root.s

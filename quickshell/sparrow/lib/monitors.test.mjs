@@ -32,6 +32,37 @@ const raw = {
 };
 
 const outputs = Mon.parseNiri(JSON.stringify(raw));
+eq(Mon.refreshLabel(240002), "240 Hz", "hide insignificant refresh rounding in labels");
+eq(Mon.refreshLabel(59940), "59.94 Hz", "show a fractional refresh");
+eq(Mon.refreshLabel(60000, [{ refreshMilliHz: 59940 }]), "60.00 Hz", "disambiguate modes that round to 60");
+eq(Mon.refreshLabel(60002, [{ refreshMilliHz: 60000 }]), "60.002 Hz", "use exact precision when hundredths collide");
+eq(Mon.displayName(outputs[0], 1, "DP-3"), "Display 1 · GN05", "show model and persistent display number");
+
+const capable = [{ ...outputs[0], vrrSupported: true }];
+for (const vrrMode of ["off", "on", "on-demand"]) {
+    const settings = { "DP-3": { vrrMode, focusAtStartup: true } };
+    const generated = Mon.buildOutputFragment(capable, settings, "");
+    ok(generated.ok, "serialize VRR " + vrrMode);
+    const parsed = Mon.parseManagedOutputBlocks(generated.text)[outputs[0].identity];
+    eq(parsed.vrrMode, vrrMode, "read VRR " + vrrMode + " back");
+    eq(parsed.mode, "2560x1440@59.951", "VRR preserves exact mode");
+    const unsupported = Mon.buildOutputFragment([outputs[0]], settings, "");
+    ok(!unsupported.text.includes("variable-refresh-rate"), "capability gate rejects new VRR settings");
+    const retained = Mon.buildOutputFragment([outputs[1]], {}, generated.text);
+    eq(Mon.parseManagedOutputBlocks(retained.text)[outputs[0].identity].vrrMode, vrrMode,
+        "retain disconnected display's saved VRR setting");
+    eq(Mon.parseManagedOutputBlocks(Mon.buildOutputFragment([outputs[0]], {}, generated.text).text)
+        [outputs[0].identity].vrrMode, vrrMode, "preserve previously configured VRR if capability is lost");
+}
+
+const offRequest = Mon.buildOutputFragment(outputs, { "DP-3": { enabled: false } }, "");
+ok(!offRequest.text.includes("    off"), "display preview cannot disable an active output");
+const inactive = { ...outputs[1], enabled: false, currentMode: null };
+const inactiveResult = Mon.buildOutputFragment([outputs[0], inactive], { [inactive.name]: { mode: outputs[1].currentMode } }, "");
+ok(!inactiveResult.text.includes(inactive.identity), "display preview cannot configure an inactive output");
+const previousOff = Mon.buildOutputFragment([outputs[1]], {}, "").text.replace("    mode ", "    off\n    mode ");
+const retainedOff = Mon.buildOutputFragment([outputs[0], inactive], {}, previousOff);
+eq(Mon.parseManagedOutputBlocks(retainedOff.text)[inactive.identity].enabled, false, "preserve a legacy inactive block");
 eq(Mon.pillBaseScale(1920, 1080), 1, "normalize landscape UI from the shorter logical side");
 eq(Mon.pillBaseScale(1080, 1920), 1, "keep UI scale stable after a quarter-turn rotation");
 eq(Mon.pillBaseScale(3840, 2160), 2, "scale high-resolution landscape output by logical dimensions");

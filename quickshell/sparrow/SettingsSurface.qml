@@ -5,16 +5,7 @@ import QtQuick
 /**
  * Shared base for the morphing settings surfaces: the category index and each
  * sub-surface. Carries the keyboard-navigable row registry and the glowing
- * row-soul seam, and morphs back to the parent index when empty space is clicked
- * on a sub-surface. The deriving surface sets `rows`, optionally `backSurface`,
- * and lays out its own content column (header, section labels, SettingsRow lines).
- *
- * Each `rows` entry pairs a row item with its control kind and the backing getter
- * and setter: `seg` cycles a segmented choice (wrapping), `toggle` flips a
- * boolean, `scrub` bumps a numeric scrub through its `bump(dir)`, and `nav`
- * morphs to another surface. The host routes arrow keys through `kbMove`,
- * `kbAdjust` and `kbActivate`; hover and clicks route through `reportRowHover`
- * and `activateRow`, keeping `kbIndex` and the seam in sync.
+ * row-soul seam, and routes row activation and back navigation cleanly.
  */
 PillSurface {
     id: root
@@ -30,6 +21,13 @@ PillSurface {
     property Item focusRowItem: null
     property int kbIndex: -1
     property var rows: []
+
+    function goBack() {
+        if (backSurface.length > 0)
+            root.requestSurface(backSurface);
+        else
+            root.requestClose();
+    }
 
     function reportRowHover(item, hovered) {
         if (hovered) {
@@ -52,6 +50,8 @@ PillSurface {
     /** Step a seg row's value by `dir`, wrapping at both ends like a mouse click. */
     function segCycle(r, dir) {
         var n = r.vals.length;
+        if (n <= 0)
+            return;
         var i = r.vals.indexOf(r.get());
         r.set(r.vals[(((i < 0 ? 0 : i) + dir) % n + n) % n]);
     }
@@ -71,6 +71,8 @@ PillSurface {
             focusRowItem = rows[0].item;
         }
         var r = rows[kbIndex];
+        if (r.item && !r.item.enabled)
+            return;
         if (r.kind === "seg")
             segCycle(r, dir);
         else if (r.kind === "toggle")
@@ -80,9 +82,11 @@ PillSurface {
     }
 
     function kbActivate() {
-        if (kbIndex < 0)
+        if (kbIndex < 0 || kbIndex >= rows.length)
             return;
         var r = rows[kbIndex];
+        if (r.item && !r.item.enabled)
+            return;
         if (r.kind === "toggle")
             r.set(!r.get());
         else if (r.kind === "nav")
@@ -101,9 +105,11 @@ PillSurface {
         var idx = rowIndexOf(item);
         if (idx < 0)
             return;
+        var r = rows[idx];
+        if (r.item && !r.item.enabled)
+            return;
         kbIndex = idx;
         focusRowItem = item;
-        var r = rows[idx];
         if (r.kind === "toggle")
             r.set(!r.get());
         else if (r.kind === "nav")

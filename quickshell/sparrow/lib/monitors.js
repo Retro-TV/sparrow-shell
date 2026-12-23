@@ -286,6 +286,27 @@ function snapOutputPosition(rectangles, movingName, proposed) {
         target: candidates[0].target, side: candidates[0].side };
 }
 
+function refreshLabel(milliHz, rates) {
+    var hz = milliHz / 1000;
+    var rounded = Math.round(hz);
+    var siblings = rates || [];
+    var sameInteger = siblings.some(function (mode) {
+        return mode.refreshMilliHz !== milliHz && Math.round(mode.refreshMilliHz / 1000) === rounded;
+    });
+    if (!sameInteger && Math.abs(milliHz - rounded * 1000) < 5)
+        return rounded + " Hz";
+    var hundredths = Math.round(milliHz / 10);
+    var sameHundredth = siblings.some(function (mode) {
+        return mode.refreshMilliHz !== milliHz && Math.round(mode.refreshMilliHz / 10) === hundredths;
+    });
+    return (sameHundredth ? hz.toFixed(3) : (hundredths / 100).toFixed(2)) + " Hz";
+}
+
+function displayName(output, number, fallback) {
+    var label = output ? (output.model || output.name) : fallback;
+    return number > 0 ? "Display " + number + " · " + label : label;
+}
+
 function modeString(mode) {
     return mode.w + "x" + mode.h + "@" + (mode.refreshMilliHz / 1000).toFixed(3);
 }
@@ -318,6 +339,8 @@ function parseManagedOutputBlocks(text) {
                 scale: Number(scale[1]),
                 transform: JSON.parse(transform[1]),
                 focusAtStartup: /^    focus-at-startup$/m.test(body),
+                vrrMode: /^    variable-refresh-rate on-demand=true$/m.test(body) ? "on-demand"
+                    : (/^    variable-refresh-rate$/m.test(body) ? "on" : "off"),
                 x: Number(position[1]),
                 y: Number(position[2]),
                 enabled: !off,
@@ -331,14 +354,14 @@ function parseManagedOutputBlocks(text) {
 }
 
 function buildOutputFragment(outputs, settingsByName, previousText) {
+    var old = parseManagedOutputBlocks(previousText);
     var connectedIdentities = {};
     var prepared = [];
     var minX = 0;
     var minY = 0;
-    var positioned = (outputs || []).filter(function (output) {
-        var settings = (settingsByName || {})[output.name] || {};
-        return settings.enabled === undefined ? output.enabled : settings.enabled !== false;
-    }).map(function (output) {
+    // Sparrow previews layout for active displays, preserving saved inactive blocks.
+    var activeOutputs = (outputs || []).filter(function (output) { return output.enabled; });
+    var positioned = activeOutputs.map(function (output) {
         var position = (settingsByName || {})[output.name] && (settingsByName || {})[output.name].position;
         return position || { x: output.x, y: output.y };
     });
@@ -347,7 +370,7 @@ function buildOutputFragment(outputs, settingsByName, previousText) {
         minY = Math.min.apply(null, positioned.map(function (p) { return Number(p.y); }));
     }
 
-    (outputs || []).forEach(function (output) {
+    activeOutputs.forEach(function (output) {
         var settings = (settingsByName || {})[output.name] || {};
         var current = output.currentMode;
         var mode = settings.mode || current;
@@ -360,9 +383,14 @@ function buildOutputFragment(outputs, settingsByName, previousText) {
             return;
         var position = settings.position || { x: output.x, y: output.y };
         var size = logicalSize(mode, scale, transform);
+        var identity = String(output.identity || output.name);
+        var savedVrr = old[identity] ? old[identity].vrrMode : "off";
+        var vrrMode = output.vrrSupported === true && ["off", "on", "on-demand"].indexOf(settings.vrrMode) >= 0
+            ? settings.vrrMode : savedVrr;
         prepared.push({
             output: output,
-            identity: String(output.identity || output.name),
+            identity: identity,
+            vrrMode: vrrMode,
             mode: mode,
             scale: scale,
             transform: transform,
@@ -370,13 +398,12 @@ function buildOutputFragment(outputs, settingsByName, previousText) {
             x: Math.round(Number(position.x) - minX),
             y: Math.round(Number(position.y) - minY),
             width: size.width,
-            height: size.height,
-            enabled: settings.enabled === undefined ? output.enabled : settings.enabled !== false
+            height: size.height
         });
         connectedIdentities[String(output.identity || output.name)] = true;
     });
 
-    var rectangles = prepared.filter(function (entry) { return entry.enabled; }).map(function (entry) {
+    var rectangles = prepared.map(function (entry) {
         return { label: entry.output.label, x: entry.x, y: entry.y,
             width: entry.width, height: entry.height };
     });
@@ -390,18 +417,17 @@ function buildOutputFragment(outputs, settingsByName, previousText) {
     prepared.sort(function (a, b) { return lexical(a.identity, b.identity); });
     prepared.forEach(function (entry) {
         lines.push("output " + kdlString(entry.identity) + " {");
-        if (!entry.enabled)
-            lines.push("    off");
         lines.push("    mode " + kdlString(modeString(entry.mode)));
         lines.push("    scale " + String(entry.scale));
         lines.push("    transform " + kdlString(entry.transform));
         if (entry.focusAtStartup)
             lines.push("    focus-at-startup");
+        if (entry.vrrMode !== "off")
+            lines.push("    variable-refresh-rate" + (entry.vrrMode === "on-demand" ? " on-demand=true" : ""));
         lines.push("    position x=" + entry.x + " y=" + entry.y);
         lines.push("}");
     });
 
-    var old = parseManagedOutputBlocks(previousText);
     var hasConnectedOutputs = prepared.length > 0;
     Object.keys(old).sort(lexical).forEach(function (identity) {
         if (!connectedIdentities[identity]) {
@@ -453,6 +479,8 @@ if (typeof module !== "undefined" && module.exports) {
         logicalSize,
         overlapError,
         modeString,
+        refreshLabel,
+        displayName,
         parseManagedOutputBlocks,
         buildOutputFragment,
         monitorBinds

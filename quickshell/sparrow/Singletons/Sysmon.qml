@@ -53,6 +53,7 @@ Singleton {
     property real memTotalGb: 0
     property int memPct: 0
     property real swapUsedGb: 0
+    property real swapTotalGb: 0
 
     property real netDown: 0
     property real netUp: 0
@@ -108,7 +109,7 @@ Singleton {
         var m = Math.floor((sec % 3600) / 60);
         var hh = h < 10 ? "0" + h : "" + h;
         var mm = m < 10 ? "0" + m : "" + m;
-        return "UP " + d + "D " + hh + ":" + mm;
+        return d + "D " + hh + ":" + mm;
     }
 
     Component.onCompleted: detectProc.running = true
@@ -191,7 +192,8 @@ Singleton {
                         root.memTotalGb = mt / 1048576;
                         root.memUsedGb = (mt - ma) / 1048576;
                         root.memPct = mt > 0 ? Math.round(100 * (mt - ma) / mt) : 0;
-                        root.swapUsedGb = (st - sf) / 1048576;
+                        root.swapTotalGb = st > 0 ? st / 1048576 : 0;
+                        root.swapUsedGb = st > 0 && isFinite(sf) ? Math.max(0, st - sf) / 1048576 : 0;
                     } else if (p[0] === "NET") {
                         var rx = parseFloat(p[1]);
                         var tx = parseFloat(p[2]);

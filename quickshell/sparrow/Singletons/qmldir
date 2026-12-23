@@ -2,6 +2,7 @@ singleton Theme Theme.qml
 singleton Motion Motion.qml
 singleton Flags Flags.qml
 singleton Notifs Notifs.qml
+singleton Activity Activity.qml
 singleton Walls Walls.qml
 singleton Devices Devices.qml
 singleton Battery Battery.qml
@@ -18,3 +19,12 @@ singleton ScreenLock ScreenLock.qml
 singleton Peripherals Peripherals.qml
 singleton Niri 1.0 Niri.qml
 singleton ThemeManager ThemeManager.qml
+singleton Timers 1.0 Timers.qml
+singleton Parking 1.0 Parking.qml
+singleton ClipboardHistory 1.0 ClipboardHistory.qml
+singleton RemovableMedia RemovableMedia.qml
+singleton PaseoStatus PaseoStatus.qml
+singleton Health Health.qml
+singleton CardHost CardHost.qml
+singleton Cards Cards.qml
+singleton Casts Casts.qml

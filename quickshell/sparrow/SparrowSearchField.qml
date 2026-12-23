@@ -2,6 +2,11 @@ import QtQuick
 import QtQuick.Controls
 import "Singletons"
 
+/**
+ * Shared unboxed search field with a focus underline and counter. Keeps the
+ * exact `input`, `text`, `horizontalNav`, `moved`, `accepted`, `dismissed`,
+ * `keyPressed`, and `rightContent` contract used by Launcher and FontPicker.
+ */
 Item {
     id: root
 
@@ -40,7 +45,7 @@ Item {
         font.family: Theme.font
         font.pixelSize: 15 * root.s
         placeholderText: root.placeholder
-        placeholderTextColor: Theme.faint
+        placeholderTextColor: Theme.isLight ? Theme.mutedText : Theme.faint
         selectByMouse: true
         selectionColor: Theme.verm
         cursorDelegate: Item {}
@@ -80,7 +85,8 @@ Item {
         anchors.right: rightSlot.left
         anchors.rightMargin: rightSlot.width > 0 ? 10 * root.s : 0
         text: root.counterText
-        color: Theme.faint
+        textFormat: Text.PlainText
+        color: Theme.isLight ? Theme.mutedText : Theme.faint
         font.family: Theme.font
         font.pixelSize: 10.5 * root.s
         font.features: { "tnum": 1 }

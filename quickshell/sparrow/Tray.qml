@@ -2,37 +2,63 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import Quickshell
-import Quickshell.Wayland
 import Quickshell.Services.SystemTray
 import "Singletons"
 
-/**
- * System tray. Draws StatusNotifier items as warm-tinted icons. Left-click
- * activates (preferring the resolved desktop entry), middle-click does the
- * secondary action, right-click opens the item's native menu in a floating
- * washi card, wheel scrolls the item. The menu gets its own overlay window so
- * it can grab keyboard focus for dismissal.
- */
+// The menu is drawn in the owning Pill window, above its controls.
 Item {
     id: tray
 
     property real s: 1
-    property var barWindow
+    property Item popupLayer
+    property Item pillBody
+    property bool menuOpen: false
+    property Item menuAnchor: null
+    property int menuRevision: 0
+    signal requestMenu()
+    signal dismissMenu()
 
-    visible: SystemTray.items.values.length > 0
+    Component.onDestruction: if (menuOpen) dismissMenu()
+
+    property bool allowed: true
+    visible: allowed && SystemTray.items.values.length > 0
+    onAllowedChanged: if (!allowed && menuOpen) dismissMenu()
     implicitWidth: visible ? row.implicitWidth : 0
     implicitHeight: 24 * tray.s
 
     function showMenu(item, anchorItem) {
-        if (!item || !item.hasMenu)
+        if (!item || !item.hasMenu || !item.menu || !popupLayer || !pillBody)
             return;
+        ++menuRevision;
         card.expandedIdx = -1;
+        menuAnchor = anchorItem;
         opener.menu = item.menu;
-        var p = anchorItem.mapToItem(null, anchorItem.width / 2, 0);
-        menu.anchorX = p.x;
-        menu.open = true;
+        requestMenu();
+        if (menuOpen) {
+            menu.forceActiveFocus();
+        } else {
+            opener.menu = null;
+            menuAnchor = null;
+        }
+    }
+
+    function containsMenuPoint(point) {
+        return menu.visible && card.contains(popupLayer.mapToItem(card, point.x, point.y));
+    }
+
+    onMenuOpenChanged: if (!menuOpen) {
+        card.expandedIdx = -1;
+        opener.menu = null;
+        menuAnchor = null;
+    }
+    onMenuAnchorChanged: if (menuOpen && !menuAnchor) dismissMenu()
+
+    Rectangle {
+        anchors.fill: parent
+        radius: height / 2
+        color: Theme.styleGroupBg
+        border.color: Theme.studio ? Theme.styleGroupBorder : "transparent"
     }
 
     QsMenuOpener {
@@ -65,12 +91,15 @@ Item {
 
                 Rectangle {
                     anchors.fill: parent
+                    anchors.margins: 1 * tray.s
                     radius: 6 * tray.s
-                    color: Theme.frameBg
+                    color: area.containsMouse || area.pressed ? Theme.frameBg : "transparent"
                     border.width: 1
-                    border.color: Theme.frameBorder
-                    opacity: area.containsMouse ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: Motion.fast } }
+                    border.color: tray.menuAnchor === slot ? Theme.focusRing : "transparent"
+                    scale: area.pressed ? 0.92 : 1
+                    Behavior on color { ColorAnimation { duration: Motion.fast } }
+                    Behavior on border.color { ColorAnimation { duration: Motion.fast } }
+                    Behavior on scale { NumberAnimation { duration: Motion.fast } }
                 }
 
                 Image {
@@ -83,11 +112,15 @@ Item {
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     cache: true
-                    asynchronous: true
+                    // Icon providers build QPixmaps; doing that on the loader thread crashes Quickshell.
+                    asynchronous: String(source).indexOf("image://") !== 0
                 }
+
+                Component.onDestruction: if (tray.menuAnchor === slot) tray.dismissMenu()
 
                 MouseArea {
                     id: area
+                    objectName: "trayIcon:" + slot.safeItemData.id
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
@@ -117,7 +150,7 @@ Item {
                     s: tray.s
                     placement: "below"
                     title: slot.safeItemData.tooltipTitle || slot.safeItemData.title || slot.safeItemData.id
-                    show: area.containsMouse && !menu.open
+                    show: area.containsMouse && !tray.menuOpen
                 }
             }
         }
@@ -147,11 +180,27 @@ Item {
         })
         signal activated()
 
+        readonly property bool actionable: visible && !safeEntryData.isSeparator && safeEntryData.enabled
+        readonly property bool highlighted: activeFocus || mrowArea.containsMouse
+        activeFocusOnTab: actionable
+        Accessible.role: Accessible.MenuItem
+        Accessible.name: safeEntryData.text
+        Accessible.focusable: actionable
+
+        Keys.onPressed: event => {
+            if (actionable && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                    || event.key === Qt.Key_Space)) {
+                if (!event.isAutoRepeat)
+                    activated();
+                event.accepted = true;
+            }
+        }
+
         visible: validEntry
         height: !validEntry ? 0 : (safeEntryData.isSeparator ? 9 * tray.s : 32 * tray.s)
 
         Rectangle {
-            visible: mrow.safeEntryData.isSeparator
+            visible: mrow.safeEntryData.isSeparator === true
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
             anchors.right: parent.right
@@ -166,18 +215,19 @@ Item {
             anchors.fill: parent
             anchors.leftMargin: mrow.indent
             radius: 8 * tray.s
-            color: mrowArea.containsMouse && mrow.safeEntryData.enabled
-                ? Theme.frameBg : "transparent"
+            color: mrowArea.pressed ? Theme.accentContainer
+                : mrow.highlighted && mrow.actionable ? Theme.frameBg : "transparent"
+            border.color: mrow.activeFocus ? Theme.focusRing : "transparent"
 
             Rectangle {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 6 * tray.s
-                width: 2 * tray.s
+                width: 2.5 * tray.s
                 height: parent.height * 0.46
                 radius: width / 2
                 color: Theme.vermLit
-                opacity: mrowArea.containsMouse && mrow.safeEntryData.enabled ? 1 : 0
+                opacity: mrow.highlighted && mrow.actionable ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Motion.fast } }
             }
 
@@ -215,13 +265,13 @@ Item {
                 anchors.leftMargin: stateBox.present ? 8 * tray.s : 0
                 width: mrow.safeEntryData.icon ? 15 * tray.s : 0
                 height: 15 * tray.s
-                source: mrow.safeEntryData.icon
+                source: mrow.safeEntryData.icon || ""
                 sourceSize.width: 30
                 sourceSize.height: 30
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 cache: true
-                visible: mrow.safeEntryData.icon
+                visible: !!mrow.safeEntryData.icon
             }
 
             Text {
@@ -231,11 +281,12 @@ Item {
                 anchors.right: chevron.visible ? chevron.left : parent.right
                 anchors.rightMargin: 14 * tray.s
                 text: mrow.safeEntryData.text
-                color: !mrow.safeEntryData.enabled ? Theme.dim
-                    : (mrowArea.containsMouse ? Theme.cream : Theme.creamMenu)
+                textFormat: Text.PlainText
+                color: !mrow.safeEntryData.enabled ? Theme.disabledText
+                    : (mrow.highlighted ? Theme.primaryText : Theme.secondaryText)
                 font.family: Theme.font
-                font.pixelSize: 13 * tray.s
-                font.weight: mrowArea.containsMouse ? Font.DemiBold : Font.Normal
+                font.pixelSize: Theme.px(12.5, tray.s, 11)
+                font.weight: Font.Medium
                 elide: Text.ElideRight
             }
 
@@ -258,96 +309,96 @@ Item {
                 id: mrowArea
                 anchors.fill: parent
                 hoverEnabled: true
-                enabled: mrow.safeEntryData.enabled
+                enabled: mrow.actionable
                 cursorShape: Qt.PointingHandCursor
                 onClicked: mrow.activated()
             }
         }
     }
 
-    PanelWindow {
+    FocusScope {
         id: menu
+        objectName: "trayMenu"
+        parent: tray.popupLayer
+        z: 10
+        anchors.fill: parent
+        visible: tray.menuOpen && tray.menuAnchor !== null
 
-        property bool open: false
-        property real anchorX: 0
+        Keys.onEscapePressed: event => {
+            if (!event.isAutoRepeat)
+                tray.dismissMenu();
+        }
 
-        onOpenChanged: {
-            if (!open) {
-                card.expandedIdx = -1;
-                opener.menu = null;
+        // Compute in output-local Qt logical coordinates. A screen's global
+        // origin and devicePixelRatio are irrelevant within this same window.
+        Rectangle {
+            id: card
+
+            objectName: "trayMenuCard"
+            // Re-evaluate the mapped point when the Pill or tray relayouts.
+            readonly property real edge: Math.min(8 * tray.s,
+                Math.min(menu.width, menu.height) / 2)
+            readonly property point anchorPoint: {
+                const anchor = tray.menuAnchor;
+                const body = tray.pillBody;
+                if (!anchor || !body)
+                    return Qt.point(0, 0);
+                // mapToItem does not subscribe to the ancestor transforms.
+                for (let item = anchor; item && item !== menu.parent; item = item.parent) {
+                    void item.x;
+                    void item.y;
+                }
+                const icon = anchor.mapToItem(menu, anchor.width / 2, 0);
+                const bottom = body.mapToItem(menu, 0, body.height);
+                return Qt.point(icon.x, bottom.y);
             }
-        }
+            x: Math.max(edge, Math.min(anchorPoint.x - width / 2, menu.width - width - edge))
+            y: Math.max(edge, Math.min(anchorPoint.y + 6 * tray.s,
+                menu.height - edge - Math.min(implicitHeight, 48 * tray.s)))
+            width: Math.max(0, Math.min(192 * tray.s, menu.width - 2 * edge))
+            radius: (Theme.studio ? 13 : 10) * tray.s
+            clip: true
+            color: Theme.cardBot
+            border.width: 1
+            border.color: Theme.hair
 
-        screen: tray.barWindow ? tray.barWindow.screen : null
-        visible: open
-        color: "transparent"
+            property int expandedIdx: -1
 
-        exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-        WlrLayershell.namespace: "pill-tray"
-
-        anchors { top: true; left: true; right: true; bottom: true }
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: menu.open = false
-        }
-
-        FocusScope {
-            anchors.fill: parent
-            focus: menu.open
-
-            Keys.onEscapePressed: menu.open = false
+            implicitHeight: col.implicitHeight + 12 * tray.s
+            height: Math.max(0, Math.min(implicitHeight, menu.height - y - edge))
 
             Rectangle {
-                id: card
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.topMargin: 1
+                anchors.leftMargin: 10 * tray.s
+                anchors.rightMargin: 10 * tray.s
+                height: 1
+                color: Theme.sheen
+            }
 
-                x: Math.max(8 * tray.s, Math.min(menu.anchorX - width / 2, menu.width - width - 8 * tray.s))
-                y: 50 * tray.s
-                width: 220 * tray.s
-                radius: 12 * tray.s
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+            }
+
+            Flickable {
+                id: list
+                anchors.fill: parent
+                anchors.margins: 6 * tray.s
+                contentHeight: col.implicitHeight
+                contentWidth: width
+                boundsBehavior: Flickable.StopAtBounds
                 clip: true
-
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Theme.cardTop }
-                    GradientStop { position: 1.0; color: Theme.cardBot }
-                }
-                border.width: 1
-                border.color: Theme.border
-
-                property int expandedIdx: -1
-
-                implicitHeight: col.implicitHeight + 12 * tray.s
-                height: implicitHeight
-
-                Rectangle {
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.topMargin: 1
-                    anchors.leftMargin: 10 * tray.s
-                    anchors.rightMargin: 10 * tray.s
-                    height: 1
-                    color: Theme.sheen
-                }
-
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    shadowEnabled: true
-                    shadowColor: Theme.shadow
-                    shadowBlur: 0.9
-                    shadowVerticalOffset: 4 * tray.s
-                }
-
-                MouseArea { anchors.fill: parent }
+                interactive: contentHeight > height
+                onVisibleChanged: if (!visible) contentY = 0
 
                 Column {
                     id: col
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 6 * tray.s
                     spacing: 0
 
                     Repeater {
@@ -378,7 +429,7 @@ Item {
                                         card.expandedIdx = entry.expanded ? -1 : entry.index;
                                     } else {
                                         entry.modelData.triggered();
-                                        menu.open = false;
+                                        tray.dismissMenu();
                                     }
                                 }
                             }
@@ -399,7 +450,7 @@ Item {
                                     onActivated: {
                                         if (validEntry && !safeEntryData.hasChildren) {
                                             safeEntryData.triggered();
-                                            menu.open = false;
+                                            tray.dismissMenu();
                                         }
                                     }
                                 }

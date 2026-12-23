@@ -65,7 +65,7 @@ Item {
         onFinished: {
             root.enterX = -fling.toX;
             root.enterY = -fling.toY;
-            Notifs.removePopup(root.notif);
+            Notifs.dismissPopup(root.notif);
         }
     }
 
@@ -116,8 +116,9 @@ Item {
         onReleased: function(m) {
             if (axis === "") {
                 if (!root.hasNotif) return;
-                Notifs.activateNotif(root.notif);
-                Notifs.removePopup(root.notif);
+                const n = root.notif;
+                Notifs.dismissPopup(n);
+                Notifs.activateNotif(n);
                 return;
             }
             const h = root.host;
@@ -141,9 +142,9 @@ Item {
         width: 28 * root.s
         height: 28 * root.s
         radius: 9 * root.s
-        color: Theme.tileBg
-        border.width: 1
-        border.color: Theme.border
+        color: Theme.studio ? Theme.styleGroupBg : Theme.tileBg
+        border.width: Theme.studio ? 0 : 1
+        border.color: Theme.hairSoft
 
         Image {
             id: toastImg
@@ -173,9 +174,9 @@ Item {
         anchors.right: parent.right
         anchors.top: parent.top
         text: "✕"
-        color: dismissArea.containsMouse ? Theme.cream : Theme.dim
+        color: dismissArea.containsMouse ? Theme.cream : Theme.mutedText
         font.family: Theme.font
-        font.pixelSize: 11 * root.s
+        font.pixelSize: Theme.px(11, root.s, 10)
 
         Behavior on color {
             ColorAnimation { duration: Motion.fast }
@@ -188,7 +189,7 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             enabled: root.hasNotif
-            onClicked: Notifs.removePopup(root.notif)
+            onClicked: Notifs.dismissPopup(root.notif)
         }
     }
 
@@ -204,9 +205,9 @@ Item {
         Text {
             width: parent.width
             text: root.hasNotif && root.notif.appName && root.notif.appName.length ? root.notif.appName : "System"
-            color: Theme.dim
+            color: Theme.mutedText
             font.family: Theme.font
-            font.pixelSize: 8.5 * root.s
+            font.pixelSize: Theme.px(9.5, root.s, 9)
             font.weight: Font.DemiBold
             font.capitalization: Font.AllUppercase
             font.letterSpacing: 1.4 * root.s
@@ -246,7 +247,7 @@ Item {
                 text: root.hasNotif ? root.notif.summary : ""
                 color: Theme.cream
                 font.family: Theme.font
-                font.pixelSize: 11.5 * root.s
+                font.pixelSize: Theme.px(12, root.s, 11)
                 font.weight: Font.DemiBold
                 maximumLineCount: 1
                 elide: Text.ElideRight
@@ -258,9 +259,9 @@ Item {
             width: parent.width
             visible: root.hasNotif && root.notif.body.length > 0
             text: root.hasNotif ? root.notif.body : ""
-            color: Theme.dim
+            color: Theme.secondaryText
             font.family: Theme.font
-            font.pixelSize: 10.5 * root.s
+            font.pixelSize: Theme.px(10.5, root.s, 10)
             wrapMode: Text.Wrap
             maximumLineCount: 2
             elide: Text.ElideRight
@@ -283,17 +284,17 @@ Item {
                     height: 20 * root.s
                     width: actText.implicitWidth + 18 * root.s
                     radius: 999
-                    color: Theme.tileBg
-                    border.width: 1
-                    border.color: Theme.border
+                    color: actPill.index === 0 ? Theme.styleActiveBg : (Theme.studio ? Theme.styleGroupBg : Theme.tileBg)
+                    border.width: Theme.studio ? 0 : 1
+                    border.color: actPill.index === 0 ? Theme.styleActiveBorder : Theme.border
 
                     Text {
                         id: actText
                         anchors.centerIn: parent
                         text: actPill.modelData.text
-                        color: actPill.index === 0 ? Theme.vermLit : Theme.dim
+                        color: actPill.index === 0 ? Theme.styleActiveInk : Theme.secondaryText
                         font.family: Theme.font
-                        font.pixelSize: 9.5 * root.s
+                        font.pixelSize: Theme.px(10, root.s, 9.5)
                         font.weight: Font.DemiBold
                         textFormat: Text.PlainText
                     }
@@ -303,10 +304,13 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         enabled: root.hasNotif
                         onClicked: {
-                            actPill.modelData.invoke();
-                            if (actPill.modelData.identifier === "default")
-                                Notifs.raiseWindow(root.notif);
-                            Notifs.removePopup(root.notif);
+                            const n = root.notif;
+                            const action = actPill.modelData;
+                            const raise = action.identifier === "default";
+                            Notifs.dismissPopup(n);
+                            action.invoke();
+                            if (raise)
+                                Notifs.raiseWindow(n);
                         }
                     }
                 }

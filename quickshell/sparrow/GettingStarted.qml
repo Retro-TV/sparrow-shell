@@ -8,9 +8,9 @@ import "Singletons"
 PillSurface {
     id: root
 
-    mTop: 15
-    mLeft: 19
-    mRight: 19
+    mTop: 14
+    mLeft: 18
+    mRight: 18
     mBottom: 14
     implicitHeight: content.implicitHeight
 
@@ -63,53 +63,58 @@ PillSurface {
             s: root.s
             title: "GETTING STARTED"
             showBack: true
+            showDivider: true
         }
 
-        Item { width: 1; height: 9 * root.s }
+        Item { width: 1; height: 12 * root.s }
 
         Text {
             text: "Welcome to Sparrow"
+            textFormat: Text.PlainText
             color: Theme.primaryText
             font.family: Theme.font
-            font.pixelSize: 17 * root.s
-            font.weight: Font.DemiBold
+            font.pixelSize: Theme.px(18, root.s, 14.5)
+            font.weight: Font.Bold
         }
 
-        Item { width: 1; height: 3 * root.s }
+        Item { width: 1; height: 4 * root.s }
 
         Text {
             width: parent.width
-            text: "Your desktop, gathered in one small Pill."
+            text: "Your Niri desktop, gathered in one morphing Pill."
+            textFormat: Text.PlainText
             color: Theme.secondaryText
             font.family: Theme.font
-            font.pixelSize: 10.5 * root.s
+            font.pixelSize: Theme.px(11, root.s, 10)
+            wrapMode: Text.WordWrap
         }
 
-        Item { width: 1; height: 15 * root.s }
+        Item { width: 1; height: 14 * root.s }
 
         Text {
             text: "START HERE"
+            textFormat: Text.PlainText
             color: Theme.sectionText
             font.family: Theme.font
-            font.pixelSize: 8.5 * root.s
-            font.weight: Font.DemiBold
-            font.letterSpacing: 1.1 * root.s
+            font.pixelSize: Theme.px(9.5, root.s, 9)
+            font.weight: Font.Bold
+            font.letterSpacing: 1.2 * root.s
         }
 
-        Item { width: 1; height: 6 * root.s }
+        Item { width: 1; height: 7 * root.s }
 
         Grid {
             id: actions
             width: parent.width
             columns: 2
-            rowSpacing: 6 * root.s
-            columnSpacing: 6 * root.s
+            rowSpacing: 8 * root.s
+            columnSpacing: 8 * root.s
 
             Repeater {
                 model: [
                     { id: "launcher", title: "Launcher", detail: "Find and open apps", icon: "app-window", action: "launcher" },
                     { id: "wallpaper-picker", title: "Wallpaper", detail: "Choose your scene", icon: "monitor", action: "wallpaper" },
-                    { id: "keybinds", title: "Keybinds", detail: "See or edit shortcuts", icon: "keyboard", action: "keybinds" },
+                    { id: "keybinds", title: "Keybinds", detail: "View or edit shortcuts", icon: "keyboard", action: "keybinds" },
                     { id: "recorder", title: "Recorder", detail: "Capture your screen", icon: "video", action: "recorder" }
                 ]
 
@@ -117,64 +122,46 @@ PillSurface {
                     id: actionCard
                     required property var modelData
                     width: (actions.width - actions.columnSpacing) / 2
-                    height: 62 * root.s
+                    height: 68 * root.s
                     readonly property string shortcutLabel: root.shortcut(modelData.id)
-                    radius: 10 * root.s
+                    radius: 11 * root.s
                     color: cardMouse.containsMouse ? Theme.frameBg : Theme.tileBg
                     border.width: 1
-                    border.color: cardMouse.containsMouse ? Qt.alpha(Theme.vermLit, 0.4) : Theme.hairSoft
+                    border.color: cardMouse.containsMouse ? Qt.alpha(Theme.onGlow, 0.45) : Theme.hairSoft
+                    scale: cardMouse.pressed ? 0.985 : 1
                     Behavior on color { ColorAnimation { duration: Motion.fast } }
                     Behavior on border.color { ColorAnimation { duration: Motion.fast } }
+                    Behavior on scale { NumberAnimation { duration: Motion.fast } }
 
-                    GlyphIcon {
+                    Rectangle {
+                        id: cardIconBox
                         anchors.left: parent.left
                         anchors.leftMargin: 10 * root.s
                         anchors.top: parent.top
-                        anchors.topMargin: 11 * root.s
-                        width: 16 * root.s
-                        height: 16 * root.s
-                        name: actionCard.modelData.icon
-                        color: Theme.accentText
-                        stroke: 1.8
-                    }
+                        anchors.topMargin: 10 * root.s
+                        width: 24 * root.s
+                        height: 24 * root.s
+                        radius: 7 * root.s
+                        color: cardMouse.containsMouse ? Qt.alpha(Theme.onGlow, 0.16) : Theme.frameBg
 
-                    Text {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 10 * root.s
-                        anchors.right: keycap.left
-                        anchors.rightMargin: 5 * root.s
-                        anchors.top: parent.top
-                        anchors.topMargin: 31 * root.s
-                        text: actionCard.modelData.title
-                        color: Theme.primaryText
-                        font.family: Theme.font
-                        font.pixelSize: 10 * root.s
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 10 * root.s
-                        anchors.right: keycap.left
-                        anchors.rightMargin: 5 * root.s
-                        anchors.top: parent.top
-                        anchors.topMargin: 45 * root.s
-                        text: actionCard.modelData.detail
-                        color: Theme.secondaryText
-                        font.family: Theme.font
-                        font.pixelSize: 8 * root.s
-                        elide: Text.ElideRight
+                        GlyphIcon {
+                            anchors.centerIn: parent
+                            width: 14 * root.s
+                            height: 14 * root.s
+                            name: actionCard.modelData.icon
+                            color: Theme.accentText
+                            stroke: 1.8
+                        }
                     }
 
                     Rectangle {
                         id: keycap
                         anchors.right: parent.right
-                        anchors.rightMargin: 8 * root.s
-                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.rightMargin: 9 * root.s
+                        anchors.verticalCenter: cardIconBox.verticalCenter
                         visible: actionCard.shortcutLabel !== "—"
                         width: visible ? keyText.implicitWidth + 10 * root.s : 0
-                        height: 19 * root.s
+                        height: Math.max(18, Math.round(19 * root.s))
                         radius: 5 * root.s
                         color: Theme.frameBg
                         border.width: 1
@@ -184,10 +171,42 @@ PillSurface {
                             id: keyText
                             anchors.centerIn: parent
                             text: actionCard.shortcutLabel
+                            textFormat: Text.PlainText
                             color: Theme.secondaryText
                             font.family: Theme.font
-                            font.pixelSize: 8 * root.s
+                            font.pixelSize: Theme.px(9, root.s, 9)
                             font.weight: Font.DemiBold
+                        }
+                    }
+
+                    Column {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10 * root.s
+                        anchors.right: parent.right
+                        anchors.rightMargin: 10 * root.s
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 9 * root.s
+                        spacing: 1 * root.s
+
+                        Text {
+                            width: parent.width
+                            text: actionCard.modelData.title
+                            textFormat: Text.PlainText
+                            color: Theme.primaryText
+                            font.family: Theme.font
+                            font.pixelSize: Theme.px(11, root.s, 10)
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: actionCard.modelData.detail
+                            textFormat: Text.PlainText
+                            color: Theme.secondaryText
+                            font.family: Theme.font
+                            font.pixelSize: Theme.px(9.5, root.s, 9)
+                            elide: Text.ElideRight
                         }
                     }
 
@@ -202,44 +221,106 @@ PillSurface {
             }
         }
 
-        Item { width: 1; height: 12 * root.s }
-        Rectangle { width: parent.width; height: 1; color: Theme.hairSoft }
-        Item { width: 1; height: 9 * root.s }
+        Item { width: 1; height: 10 * root.s }
 
-        Item {
+        Rectangle {
             width: parent.width
-            height: 18 * root.s
+            implicitHeight: tipsCol.implicitHeight + 16 * root.s
+            radius: 10 * root.s
+            color: Theme.tileBg
+            border.width: 1
+            border.color: Theme.hairSoft
 
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8 * root.s
-
-                GlyphIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 15 * root.s
-                    height: 15 * root.s
-                    name: "lock"
-                    color: Theme.iconDim
-                    stroke: 1.8
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Lock your session"
-                    color: Theme.secondaryText
-                    font.family: Theme.font
-                    font.pixelSize: 9.5 * root.s
-                }
-            }
-
-            Text {
+            Column {
+                id: tipsCol
+                anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.shortcut("lock")
-                color: Theme.primaryText
-                font.family: Theme.font
-                font.pixelSize: 9 * root.s
-                font.weight: Font.DemiBold
+                anchors.leftMargin: 11 * root.s
+                anchors.rightMargin: 11 * root.s
+                spacing: 8 * root.s
+
+                Item {
+                    width: parent.width
+                    height: 18 * root.s
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.right: pillTipHint.left
+                        anchors.rightMargin: 8 * root.s
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8 * root.s
+
+                        GlyphIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 14 * root.s
+                            height: 14 * root.s
+                            name: "pill"
+                            color: Theme.accentText
+                            stroke: 1.8
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Reveal & pin the Pill"
+                            textFormat: Text.PlainText
+                            color: Theme.primaryText
+                            font.family: Theme.font
+                            font.pixelSize: Theme.px(10, root.s, 9.5)
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    Text {
+                        id: pillTipHint
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Top edge · Click to pin"
+                        textFormat: Text.PlainText
+                        color: Theme.secondaryText
+                        font.family: Theme.font
+                        font.pixelSize: Theme.px(9.5, root.s, 9)
+                        font.weight: Font.Medium
+                    }
+                }
+
+                Rectangle { width: parent.width; height: 1; color: Theme.hairSoft }
+
+                Item {
+                    width: parent.width
+                    height: 18 * root.s
+
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8 * root.s
+
+                        GlyphIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 14 * root.s
+                            height: 14 * root.s
+                            name: "lock"
+                            color: Theme.iconDim
+                            stroke: 1.8
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Lock your session"
+                            textFormat: Text.PlainText
+                            color: Theme.secondaryText
+                            font.family: Theme.font
+                            font.pixelSize: Theme.px(10, root.s, 9.5)
+                        }
+                    }
+
+                    StatusChip {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        s: root.s
+                        text: root.shortcut("lock")
+                        tone: "neutral"
+                    }
+                }
             }
         }
 
@@ -247,10 +328,11 @@ PillSurface {
 
         Text {
             width: parent.width
-            text: "Open the gear for settings. Wallpaper colors adapt automatically."
+            text: "Open the gear for settings. Wallpaper colors adapt automatically across the shell."
+            textFormat: Text.PlainText
             color: Theme.mutedText
             font.family: Theme.font
-            font.pixelSize: 9 * root.s
+            font.pixelSize: Theme.px(9.5, root.s, 9)
             wrapMode: Text.WordWrap
         }
     }

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
@@ -35,6 +36,11 @@ import "Singletons"
  */
 PillSurface {
     id: root
+
+    readonly property bool isStudio: Theme.studio
+    readonly property color groupBg: Theme.styleGroupBg
+    readonly property color groupBorder: Theme.styleGroupBorder
+    readonly property real groupBorderWidth: isStudio ? 0 : 1
 
     mTop: 13
     mLeft: 16
@@ -339,7 +345,7 @@ PillSurface {
             anchors.left: rowGlyph.right
             anchors.leftMargin: 11 * root.s
             anchors.verticalCenter: parent.verticalCenter
-            width: 76 * root.s
+            width: Math.min(parent.width * 0.42, Math.max(76 * root.s, implicitWidth))
             text: arow.name
             color: arow.on ? Theme.cream : Theme.subtle
             font.family: Theme.font
@@ -401,12 +407,13 @@ PillSurface {
                 spacing: 0
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "RECORD"
-                    color: Theme.subtle
+                    text: root.isStudio ? "Recorder" : "RECORD"
+                    textFormat: Text.PlainText
+                    color: Theme.isLight ? Theme.secondaryText : Theme.subtle
                     font.family: Theme.font
-                    font.pixelSize: 10 * root.s
+                    font.pixelSize: root.isStudio ? Theme.px(12.5, root.s, 11) : Theme.px(10, root.s, 9.5)
                     font.weight: Font.DemiBold
-                    font.capitalization: Font.AllUppercase
+                    font.capitalization: root.isStudio ? Font.MixedCase : Font.AllUppercase
                     font.letterSpacing: 1.8 * root.s
                 }
             }
@@ -414,15 +421,15 @@ PillSurface {
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 7 * root.s
+                spacing: 6 * root.s
 
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: ScreenRec.recording
-                    width: 7 * root.s
-                    height: 7 * root.s
+                    visible: ScreenRec.recording || ScreenRec.replayActive
+                    width: 6 * root.s
+                    height: 6 * root.s
                     radius: width / 2
-                    color: Theme.verm
+                    color: ScreenRec.recording ? Theme.verm : Theme.onGlow
                     SequentialAnimation on opacity {
                         running: ScreenRec.recording
                         loops: Animation.Infinite
@@ -434,19 +441,65 @@ PillSurface {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: ScreenRec.recording ? root.fmtTime(root.elapsed)
-                        : (root.counting ? "GET READY" : "IDLE")
-                    color: ScreenRec.recording ? Theme.vermLit : Theme.dim
+                        : (root.counting ? (root.isStudio ? "Get ready" : "GET READY")
+                            : (ScreenRec.replayActive
+                                ? (root.isStudio ? "Buffer ready" : "BUFFER READY")
+                                : (root.isStudio ? "Idle" : "IDLE")))
+                    textFormat: Text.PlainText
+                    color: ScreenRec.recording ? Theme.vermLit
+                        : (ScreenRec.replayActive ? Theme.primaryText : Theme.secondaryText)
                     font.family: Theme.font
-                    font.pixelSize: 10 * root.s
-                    font.weight: Font.Bold
-                    font.capitalization: Font.AllUppercase
-                    font.letterSpacing: 1.2 * root.s
+                    font.pixelSize: Theme.px(9.5, root.s, 9)
+                    font.weight: Font.DemiBold
+                    font.capitalization: root.isStudio ? Font.MixedCase : Font.AllUppercase
+                    font.letterSpacing: root.isStudio ? 0 : 1.0 * root.s
                     font.features: { "tnum": 1 }
                 }
             }
         }
 
-        Item { width: 1; height: 13 * root.s }
+        Item {
+            visible: ScreenRec.replayAvailable || ScreenRec.replayFeedback.length > 0 || ScreenRec.recording || ScreenRec.counting
+            width: 1
+            height: 7 * root.s
+        }
+
+        // Integrated replay buffer controls right below the header
+        Row {
+            visible: ScreenRec.replayAvailable
+            width: parent.width
+            spacing: 6 * root.s
+
+            ActionButton {
+                s: root.s
+                compact: true
+                text: ScreenRec.replayActive ? "Save replay" : "Start replay"
+                enabled: !ScreenRec.replayBusy && !ScreenRec.recording && !ScreenRec.ownsRecorder && !ScreenRec.counting
+                onClicked: ScreenRec.replayAction(ScreenRec.replayActive ? "replay-save" : "start-replay")
+            }
+            ActionButton {
+                s: root.s
+                compact: true
+                visible: ScreenRec.replayActive
+                text: "Stop buffer"
+                enabled: !ScreenRec.replayBusy && !ScreenRec.recording && !ScreenRec.ownsRecorder && !ScreenRec.counting
+                onClicked: ScreenRec.replayAction("stop-replay")
+            }
+        }
+
+        Text {
+            visible: ScreenRec.replayFeedback.length > 0 || ScreenRec.recording || ScreenRec.counting
+            width: parent.width
+            topPadding: ScreenRec.replayAvailable ? 4 * root.s : 0
+            elide: Text.ElideRight
+            color: Theme.secondaryText
+            font.family: Theme.font
+            font.pixelSize: Theme.px(10.5, root.s, 9.5)
+            text: ScreenRec.replayFeedback || (ScreenRec.externalRecording
+                ? "External capture" : ScreenRec.captureTarget)
+        }
+
+        Item { width: 1; height: 10 * root.s }
 
         Item {
             id: stageGroup
@@ -458,8 +511,10 @@ PillSurface {
                 property bool pressActive: false
                 width: parent.width
                 height: 76 * root.s
-                radius: 13 * root.s
-                color: Theme.cardBot
+                radius: root.isStudio ? 11 * root.s : 13 * root.s
+                color: root.isStudio ? root.groupBg : Theme.cardBot
+                border.width: root.isStudio ? 0 : 1
+                border.color: Theme.hairSoft
                 transformOrigin: Item.Center
                 scale: pressActive ? 0.984 : 1
                 Behavior on scale { NumberAnimation { duration: Motion.fast; easing.type: Easing.OutCubic } }
@@ -470,7 +525,7 @@ PillSurface {
                     anchors.bottom: parent.bottom
                     height: parent.radius + 1
                     visible: root.drawerOpen
-                    color: Theme.cardBot
+                    color: root.isStudio ? root.groupBg : Theme.cardBot
                 }
 
                 Repeater {
@@ -586,7 +641,7 @@ PillSurface {
                     width: 13 * root.s
                     height: 13 * root.s
                     name: "chevron-down"
-                    color: root.drawerOpen ? Theme.vermLit : Theme.faint
+                    color: root.drawerOpen ? Theme.vermLit : Theme.mutedText
                     stroke: 2.2
                     rotation: root.drawerOpen ? 180 : 0
                     Behavior on rotation { NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard } }
@@ -614,15 +669,15 @@ PillSurface {
 
                 Rectangle {
                     anchors.fill: parent
-                    radius: 13 * root.s
-                    color: Theme.cardBot
+                    radius: root.isStudio ? 11 * root.s : 13 * root.s
+                    color: root.isStudio ? root.groupBg : Theme.cardBot
                 }
                 Rectangle {
                     anchors.top: parent.top
                     anchors.left: parent.left
                     anchors.right: parent.right
                     height: 13 * root.s + 1
-                    color: Theme.cardBot
+                    color: root.isStudio ? root.groupBg : Theme.cardBot
                 }
 
                 Column {
@@ -788,8 +843,8 @@ PillSurface {
                     anchors.right: parent.right
                     anchors.rightMargin: 18 * root.s
                     anchors.verticalCenter: parent.verticalCenter
-                    text: root.counting ? "tap to cancel" : "tap"
-                    color: Theme.faint
+                    text: root.counting ? "Click to cancel" : ""
+                    color: Theme.mutedText
                     font.family: Theme.font
                     font.pixelSize: 10 * root.s
                     font.weight: Font.DemiBold
@@ -954,7 +1009,7 @@ PillSurface {
                     width: 12 * root.s
                     height: 12 * root.s
                     name: "chevron-left"
-                    color: backArea.containsMouse ? Theme.cream : Theme.faint
+                    color: backArea.containsMouse ? Theme.cream : Theme.mutedText
                     stroke: 2
 
                     MouseArea {
@@ -1206,7 +1261,7 @@ PillSurface {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: ScreenRec.recentCount === 0
                 text: "No recordings yet"
-                color: Theme.faint
+                color: Theme.mutedText
                 font.family: Theme.font
                 font.pixelSize: 10.5 * root.s
             }
@@ -1342,7 +1397,7 @@ PillSurface {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             text: frame.modelData.sizeLabel
-                            color: Theme.faint
+                            color: Theme.mutedText
                             font.family: Theme.font
                             font.pixelSize: 8.5 * root.s
                             font.weight: Font.DemiBold

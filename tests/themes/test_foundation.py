@@ -169,6 +169,8 @@ class QmlIntegration(unittest.TestCase):
             for component in names:
                 shutil.copy(RUNTIME / "Singletons" / (component + ".qml"), shell / "Singletons" / (component + ".qml"))
             (shell / "Singletons/qmldir").write_text("".join("singleton " + item + " " + item + ".qml\n" for item in names))
+            (shell / "lib").mkdir()
+            shutil.copy(RUNTIME / "lib/contrast.js", shell / "lib/contrast.js")
             shutil.copytree(RUNTIME / "themes", shell / "themes")
             fixture = copy.deepcopy(model.DEFAULT_THEME)
             fixture.update(id="contract-fixture", name="Contract fixture")
@@ -184,10 +186,12 @@ class QmlIntegration(unittest.TestCase):
             flags = state / "sparrow-shell/flags.json"
             original = {"paletteMode":"dynamic", "paletteVariant":"content", "appearanceMode":"light", "dnd":True}
             flags.write_text(json.dumps(original))
-            env = {k:v for k,v in os.environ.items() if k not in ("NIRI_SOCKET", "WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "QS_CONFIG_PATH", "QS_CONFIG_NAME")}
+            env = {"PATH": os.environ["PATH"], "GSETTINGS_BACKEND": "memory",
+                   "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={root / 'no-system-bus'}"}
             env.update(HOME=str(root), XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(state), XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"), XDG_RUNTIME_DIR=str(root / "run"), QT_QPA_PLATFORM="offscreen", QSG_RHI_BACKEND="software", PYTHONDONTWRITEBYTECODE="1")
             (root / "run").mkdir(mode=0o700)
-            result = subprocess.run(["qs", "--no-color", "--path", str(shell)], env=env, text=True, capture_output=True, timeout=15)
+            command = ["dbus-run-session", "--", "qs", "--no-color", "--path", str(shell)]
+            result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=15)
             log = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, log)
             self.assertIn("THEME_SMOKE_PASS", log)
@@ -199,7 +203,7 @@ class QmlIntegration(unittest.TestCase):
             self.assertEqual((state / "recolor-calls").read_text().splitlines(), ["recolor", "recolor"])
             # New process reads persisted selection; no setters or color application.
             (shell / "shell.qml").write_text('import QtQuick\nimport Quickshell\nimport "Singletons"\nShellRoot { Timer { interval: 100; running: true; repeat: true; onTriggered: { if (ThemeManager.ready && Flags.flagsStateReady) { console.log(!Flags.useThemeColors && ThemeManager.activeId === "sparrow-default" ? "RELOAD_PASS" : "RELOAD_FAIL"); Qt.quit(); } } } }\n')
-            result = subprocess.run(["qs", "--no-color", "--path", str(shell)], env=env, text=True, capture_output=True, timeout=15)
+            result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=15)
             self.assertIn("RELOAD_PASS", result.stdout + result.stderr)
             self.assertEqual((state / "recolor-calls").read_text().splitlines(), ["recolor", "recolor"])
 

@@ -4,10 +4,10 @@ import QtQuick
 import "Singletons"
 
 /**
- * Mini-segmented choice control. `options` is a list of `{ label, value }`; the
- * pill whose value equals `value` lights with a flame tint. Picking a pill emits
- * `picked(value)`; selection keys off the source value, never a child's effective
- * visibility. The host passes `s` for scale.
+ * Recessed segmented choice control. `options` is a list of `{ label, value }`;
+ * the selected option fills with `Theme.accentContainer` + crisp accent border
+ * and `Theme.accentContainerInk` text for high legibility across light and dark
+ * dynamic palettes.
  */
 Rectangle {
     id: seg
@@ -18,9 +18,8 @@ Rectangle {
     signal picked(var value)
 
     /**
-     * When `flushLeft`, the control shifts left by the first option's text inset
-     * so that text lines up with x=0 of where the control is placed, rather than
-     * the pill edge sitting there.
+     * When `flushLeft`, the control shifts left slightly so the first option
+     * aligns optically with the label column above it.
      */
     property bool flushLeft: false
 
@@ -45,20 +44,28 @@ Rectangle {
                 id: opt
                 required property var modelData
                 readonly property bool current: seg.value === modelData.value
-                readonly property bool optionEnabled: modelData.enabled !== false
+                readonly property bool optionEnabled: seg.enabled && modelData.enabled !== false
                 property bool hovered: false
 
                 width: optLabel.implicitWidth + 18 * seg.s
                 height: optLabel.implicitHeight + 12 * seg.s
                 radius: 8 * seg.s
                 color: opt.current ? Qt.alpha(Theme.onGlow, 0.16) : (opt.hovered && opt.optionEnabled ? Theme.frameBg : "transparent")
+                scale: optArea.pressed && opt.optionEnabled ? 0.97 : 1
                 Behavior on color { ColorAnimation { duration: Motion.fast } }
+                Behavior on scale { NumberAnimation { duration: Motion.fast; easing.type: Motion.easeStandard } }
+
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: opt.modelData.label
+                Accessible.checked: opt.current
 
                 Text {
                     id: optLabel
                     anchors.centerIn: parent
                     text: opt.modelData.label
-                    color: !opt.optionEnabled ? Theme.faint : (opt.current ? Theme.cream : Theme.subtle)
+                    textFormat: Text.PlainText
+                    color: !opt.optionEnabled ? Theme.disabledText
+                        : (opt.current ? Theme.cream : Theme.isLight ? Theme.secondaryText : Theme.subtle)
                     font.family: Theme.font
                     font.pixelSize: 10.5 * seg.s
                     font.weight: Font.Bold
@@ -66,6 +73,7 @@ Rectangle {
                 }
 
                 MouseArea {
+                    id: optArea
                     anchors.fill: parent
                     hoverEnabled: true
                     enabled: opt.optionEnabled

@@ -46,6 +46,17 @@ def effective_niri_spacing(config_home: Path) -> dict[str, float]:
 
 class InstallerTests(unittest.TestCase):
     def setUp(self) -> None:
+        # A stubbed command runner does not intercept Gio calls.
+        for name in ("_gsettings_user_value", "_set_gsettings_user_value"):
+            original = getattr(SparrowInstaller, name)
+
+            def simulated_only(installer, *args, original=original, **kwargs):
+                if not installer.testing:
+                    self.fail("Production-path installer test must stub GSettings")
+                return original(installer, *args, **kwargs)
+
+            self.enterContext(mock.patch.object(SparrowInstaller, name, autospec=True,
+                                                side_effect=simulated_only))
         self.temp = tempfile.TemporaryDirectory(prefix="sparrow-installer-test-")
         self.root = Path(self.temp.name)
         self.paths = XdgPaths(
@@ -1374,7 +1385,14 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("FileChooser=custom;", portal.read_text())
 
     def test_uninstall_defers_runtime_removal_while_shell_is_active(self) -> None:
-        self.assertEqual(self.installer().install(), 0)
+        simulated = self.installer()
+        self.assertEqual(simulated.install(), 0)
+        self.assertEqual(self.machine["gsettings"]["color-scheme"], "prefer-dark")
+
+        def bind_simulated_settings(installer):
+            installer._gsettings_user_value = simulated._gsettings_user_value
+            installer._set_gsettings_user_value = simulated._set_gsettings_user_value
+
         runtime = self.paths.config / "quickshell/sparrow"
         entry = self.paths.config / "quickshell/sparrow"
 
@@ -1387,8 +1405,10 @@ class InstallerTests(unittest.TestCase):
             self.paths, REPO, testing=False, run=systemctl_stub,
             confirm=lambda _prompt, default: default, output=self.messages.append,
         )
+        bind_simulated_settings(active_uninstaller)
         active_uninstaller.old["greetd_managed"] = False
         self.assertEqual(active_uninstaller.uninstall(), 0)
+        self.assertNotIn("color-scheme", self.machine["gsettings"])
         self.assertTrue(runtime.is_dir())
         self.assertTrue(entry.is_dir())
         self.assertTrue(active_uninstaller.manifest_path.is_file())
@@ -1400,7 +1420,10 @@ class InstallerTests(unittest.TestCase):
             self.paths, REPO, testing=False, run=inactive_stub,
             confirm=lambda _prompt, default: default, output=self.messages.append,
         )
+        bind_simulated_settings(after_logout)
+        self.machine["gsettings"]["color-scheme"] = "prefer-light"
         self.assertEqual(after_logout.uninstall(), 0)
+        self.assertEqual(self.machine["gsettings"]["color-scheme"], "prefer-light")
         self.assertFalse(runtime.exists())
         self.assertFalse(entry.exists())
         self.assertFalse(after_logout.manifest_path.exists())

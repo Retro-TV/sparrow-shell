@@ -21,6 +21,7 @@ Singleton {
     property string prompt: "ENTER ACCESS KEY"
     property bool promptIsError: false
     property string pendingAction: ""
+    readonly property bool locked: sessionLock.locked
     readonly property string username: Quickshell.env("USER") || "User"
 
     function initialize(): void {

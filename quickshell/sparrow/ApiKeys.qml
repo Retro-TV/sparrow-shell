@@ -109,142 +109,142 @@ SettingsSurface {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        spacing: 0
+        spacing: 10 * root.s
 
-        SettingsHeader { s: root.s; title: "API KEYS"; showBack: true }
-        Item { width: 1; height: 10 * root.s }
-
-        Text {
-            width: parent.width - 24 * root.s
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Wallhaven"
-            color: Theme.cream
-            font.family: Theme.font
-            font.pixelSize: 12.5 * root.s
-            font.weight: Font.DemiBold
+        SettingsHeader {
+            s: root.s
+            title: "API KEYS"
+            showBack: true
+            showDivider: true
         }
-
-        Item { width: 1; height: 8 * root.s }
 
         Rectangle {
-            width: parent.width - 24 * root.s
-            height: 34 * root.s
-            anchors.horizontalCenter: parent.horizontalCenter
-            radius: 7 * root.s
-            color: Theme.frameBg
+            width: parent.width
+            implicitHeight: cardCol.implicitHeight + 22 * root.s
+            radius: Motion.rTile * root.s
+            color: Theme.tileBg
+            border.width: 1
+            border.color: Theme.hairSoft
 
-            TextField {
-                id: keyField
+            Column {
+                id: cardCol
                 anchors.left: parent.left
-                anchors.leftMargin: 9 * root.s
-                anchors.right: revealLabel.left
-                anchors.rightMargin: 7 * root.s
-                anchors.verticalCenter: parent.verticalCenter
-                background: null
-                padding: 0
-                color: Theme.cream
-                font.family: Theme.font
-                font.pixelSize: 11.5 * root.s
-                placeholderText: root.configured ? "Enter a replacement key" : "Paste API key"
-                placeholderTextColor: Theme.faint
-                selectByMouse: true
-                selectionColor: Theme.verm
-                maximumLength: 512
-                echoMode: root.reveal ? TextInput.Normal : TextInput.Password
-                enabled: !root.busy
-                onTextEdited: root.draft = text
-                onAccepted: root.saveKey()
-            }
-
-            Text {
-                id: revealLabel
                 anchors.right: parent.right
-                anchors.rightMargin: 9 * root.s
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.reveal ? "Hide" : "Show"
-                color: Theme.secondaryText
-                font.family: Theme.font
-                font.pixelSize: 9.5 * root.s
-                MouseArea {
-                    anchors.fill: parent
-                    anchors.margins: -5 * root.s
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.reveal = !root.reveal
+                anchors.top: parent.top
+                anchors.margins: 11 * root.s
+                spacing: 9 * root.s
+
+                Item {
+                    width: parent.width
+                    height: 22 * root.s
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Wallhaven"
+                        textFormat: Text.PlainText
+                        color: Theme.primaryText
+                        font.family: Theme.font
+                        font.pixelSize: Theme.px(12.5, root.s, 11)
+                        font.weight: Font.DemiBold
+                    }
+
+                    StatusChip {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        s: root.s
+                        text: root.configured ? "Configured" : "Not set"
+                        tone: root.configured ? "accent" : "muted"
+                    }
                 }
-            }
-        }
 
-        Item { width: 1; height: 9 * root.s }
+                Rectangle {
+                    width: parent.width
+                    height: 34 * root.s
+                    radius: 8 * root.s
+                    color: Theme.frameBg
+                    border.width: keyField.activeFocus ? 1.5 : 1
+                    border.color: keyField.activeFocus ? Theme.focusRing : Theme.hairSoft
 
-        Row {
-            width: parent.width - 24 * root.s
-            height: 29 * root.s
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 7 * root.s
+                    TextField {
+                        id: keyField
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10 * root.s
+                        anchors.right: revealBtn.left
+                        anchors.rightMargin: 8 * root.s
+                        anchors.verticalCenter: parent.verticalCenter
+                        background: null
+                        padding: 0
+                        color: Theme.primaryText
+                        font.family: Theme.font
+                        font.pixelSize: Theme.px(11.5, root.s, 10.5)
+                        placeholderText: root.configured ? "Enter a replacement key" : "Paste API key"
+                        placeholderTextColor: Theme.mutedText
+                        selectByMouse: true
+                        selectionColor: Theme.accentContainer
+                        selectedTextColor: Theme.accentContainerInk
+                        maximumLength: 512
+                        echoMode: root.reveal ? TextInput.Normal : TextInput.Password
+                        enabled: !root.busy
+                        onTextEdited: root.draft = text
+                        onAccepted: root.saveKey()
+                    }
 
-            Rectangle {
-                width: 78 * root.s
-                height: parent.height
-                radius: 7 * root.s
-                color: root.busy || !root.draft.length ? Theme.frameBg : Theme.verm
-                opacity: root.busy || !root.draft.length ? 0.55 : 1
+                    ActionButton {
+                        id: revealBtn
+                        anchors.right: parent.right
+                        anchors.rightMargin: 5 * root.s
+                        anchors.verticalCenter: parent.verticalCenter
+                        s: root.s
+                        compact: true
+                        text: root.reveal ? "Hide" : "Show"
+                        variant: "ghost"
+                        onClicked: root.reveal = !root.reveal
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 7 * root.s
+
+                    ActionButton {
+                        s: root.s
+                        text: "Save key"
+                        variant: "primary"
+                        enabled: !root.busy && root.draft.length > 0
+                        onClicked: root.saveKey()
+                    }
+
+                    ActionButton {
+                        s: root.s
+                        text: "Remove"
+                        variant: "danger"
+                        enabled: root.configured && !root.busy
+                        onClicked: root.clearKey()
+                    }
+
+                    Text {
+                        width: Math.max(0, parent.width - 170 * root.s)
+                        anchors.verticalCenter: parent.verticalCenter
+                        elide: Text.ElideRight
+                        text: root.note
+                        textFormat: Text.PlainText
+                        color: Theme.secondaryText
+                        font.family: Theme.font
+                        font.pixelSize: Theme.px(9.5, root.s, 9)
+                    }
+                }
+
                 Text {
-                    anchors.centerIn: parent
-                    text: "Save key"
-                    color: Theme.cream
+                    width: parent.width
+                    text: "Stored privately in local user state — never written to portable config."
+                    textFormat: Text.PlainText
+                    color: Theme.mutedText
                     font.family: Theme.font
-                    font.pixelSize: 10 * root.s
-                    font.weight: Font.DemiBold
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: !root.busy && root.draft.length > 0
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.saveKey()
+                    font.pixelSize: Theme.px(9.5, root.s, 9)
+                    wrapMode: Text.WordWrap
                 }
             }
-
-            Rectangle {
-                width: 78 * root.s
-                height: parent.height
-                radius: 7 * root.s
-                color: Theme.frameBg
-                opacity: root.configured && !root.busy ? 1 : 0.45
-                Text {
-                    anchors.centerIn: parent
-                    text: "Remove"
-                    color: Theme.secondaryText
-                    font.family: Theme.font
-                    font.pixelSize: 10 * root.s
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: root.configured && !root.busy
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.clearKey()
-                }
-            }
-
-            Text {
-                width: parent.width - 163 * root.s
-                height: parent.height
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-                text: root.note
-                color: Theme.subtle
-                font.family: Theme.font
-                font.pixelSize: 9 * root.s
-            }
-        }
-
-        Item { width: 1; height: 7 * root.s }
-        Text {
-            width: parent.width - 24 * root.s
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Stored privately on this device."
-            color: Theme.faint
-            font.family: Theme.font
-            font.pixelSize: 9 * root.s
         }
     }
 }

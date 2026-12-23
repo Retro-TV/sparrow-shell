@@ -2,38 +2,47 @@ import QtQuick
 import "Singletons"
 
 /**
- * Horizontal capture-level fader for the recorder's audio rows: a thin matte
- * track with a flame fill and a flat tick marker at the value, no knob. Mirrors
- * the mixer VFader look and contract (drag plus `step` for scroll-wheel and
- * arrow keys, 5% per notch) so the same focus and stepping logic drives it.
- * The host owns focus and feeds `focused`; `on` saturates the fill, off dims
- * it. Value is 0..1. A right-aligned percent readout trails the track.
+ * Horizontal level fader: thin track with a flat tick marker.
+ * Supports drag, click-to-seek, wheel (host-driven), keyboard arrows when
+ * focused, passive dimming for passive monitors, muted state, and a
+ * fixed-width right-aligned tabular percentage readout.
  */
 Item {
     id: root
 
     property real s: 1
     property real value: 0.5
+    property string valueLabel: ""
     property bool focused: false
     property bool on: true
+    property bool muted: false
+    property bool passive: false
 
     signal moved(real v)
     signal committed(real v)
     signal focusRequested()
 
-    implicitHeight: 16 * s
+    readonly property bool isStudio: Theme.studio
+    readonly property real clamped: isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+    readonly property bool active: root.enabled && root.on && !root.muted
+    readonly property bool lit: root.enabled && root.on && (root.focused || root.activeFocus || dragArea.containsMouse || dragArea.pressed)
+    readonly property real trackH: 3 * root.s
+    activeFocusOnTab: root.on
+    implicitHeight: Math.round(18 * s)
+    opacity: root.enabled ? (root.passive ? 0.68 : 1) : 0.45
 
-    /**
-     * Nudge the value by a signed percentage (e.g. +5 / -5), clamped to 0..100%,
-     * emitting `moved` and `committed` so the captured level updates on each step.
-     */
     function step(deltaPct) {
-        const v = Math.max(0, Math.min(1, root.value + deltaPct / 100));
+        if (!root.enabled || !root.on || !isFinite(deltaPct))
+            return;
+        const v = Math.max(0, Math.min(1, root.clamped + deltaPct / 100));
         root.moved(v);
         root.committed(v);
     }
 
-    readonly property real clamped: Math.max(0, Math.min(1, value))
+    Keys.onLeftPressed: (e) => { step(-2); e.accepted = true; }
+    Keys.onRightPressed: (e) => { step(2); e.accepted = true; }
+    Keys.onDownPressed: (e) => { step(-2); e.accepted = true; }
+    Keys.onUpPressed: (e) => { step(2); e.accepted = true; }
 
     Rectangle {
         id: track
@@ -41,9 +50,9 @@ Item {
         anchors.right: pct.left
         anchors.rightMargin: 11 * root.s
         anchors.verticalCenter: parent.verticalCenter
-        height: 3 * root.s
+        height: root.trackH
         radius: height / 2
-        color: Theme.threadBg
+        color: Theme.isLight ? Theme.trackBg : Theme.threadBg
 
         Rectangle {
             id: fill
@@ -52,38 +61,48 @@ Item {
             anchors.bottom: parent.bottom
             width: parent.width * root.clamped
             radius: parent.radius
+            opacity: root.muted ? 0.35 : (root.passive ? 0.55 : 1)
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0.0; color: root.on ? Theme.vermBurn : Theme.vermDimDeep }
                 GradientStop { position: 1.0; color: root.on ? Theme.vermLit : Theme.vermDim }
             }
             Behavior on width { enabled: !dragArea.pressed; NumberAnimation { duration: Motion.fast } }
+            Behavior on opacity { NumberAnimation { duration: Motion.fast } }
         }
 
         Rectangle {
-            id: tick
+            id: knob
             x: Math.max(0, Math.min(track.width - width, track.width * root.clamped - width / 2))
             anchors.verticalCenter: parent.verticalCenter
             width: 2.5 * root.s
             height: 11 * root.s
             radius: 2 * root.s
-            color: Theme.tickRest
+            color: !root.on || root.muted ? Theme.mutedText
+                : (root.lit ? Theme.bright : Theme.isLight ? Theme.cream : Theme.tickRest)
             Behavior on x { enabled: !dragArea.pressed; NumberAnimation { duration: Motion.fast } }
+            Behavior on color { ColorAnimation { duration: Motion.fast } }
         }
 
         MouseArea {
             id: dragArea
             anchors.fill: parent
             anchors.margins: -8 * root.s
+            hoverEnabled: true
             preventStealing: true
-            enabled: root.on
+            enabled: root.enabled && root.on
+            cursorShape: enabled ? (pressed ? Qt.ClosedHandCursor : Qt.PointingHandCursor) : Qt.ArrowCursor
             function setFromX(mx) {
-                const v = Math.max(0, Math.min(1, (mx + 8 * root.s) / track.width));
+                const v = Math.max(0, Math.min(1, (mx - 8 * root.s) / Math.max(1, track.width)));
                 root.moved(v);
             }
-            onPressed: (e) => { root.focusRequested(); setFromX(e.x); }
+            onPressed: (e) => {
+                root.forceActiveFocus();
+                root.focusRequested();
+                setFromX(e.x);
+            }
             onPositionChanged: (e) => { if (pressed) setFromX(e.x); }
-            onReleased: root.committed(root.value)
+            onReleased: if (root.enabled && root.on) root.committed(root.clamped)
         }
     }
 
@@ -91,12 +110,15 @@ Item {
         id: pct
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        width: 32 * root.s
+        width: Math.max(32, Math.round(38 * root.s))
         horizontalAlignment: Text.AlignRight
-        text: Math.round(root.clamped * 100) + "%"
-        color: root.focused ? Theme.cream : Theme.subtle
+        elide: Text.ElideRight
+        maximumLineCount: 1
+        text: root.valueLabel.length > 0 ? root.valueLabel : Math.round(root.clamped * 100) + "%"
+        textFormat: Text.PlainText
+        color: root.lit ? Theme.primaryText : (root.on && !root.muted ? Theme.secondaryText : Theme.mutedText)
         font.family: Theme.font
-        font.pixelSize: 10 * root.s
+        font.pixelSize: Theme.px(10, root.s, 9.5)
         font.weight: Font.DemiBold
         font.features: { "tnum": 1 }
     }

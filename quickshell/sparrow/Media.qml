@@ -6,13 +6,10 @@ import Quickshell.Widgets
 import "Singletons"
 
 /**
- * Now-playing card. Album art bleeds edge-to-edge on the left, faded into the
- * card; a blurred copy glows through a near-opaque warm wash behind everything.
- * Right of the cover: title, artist, a dim source/time line, the play/pause
- * play/pause seal flanked by previous/next controls. Playback runs as a brush stroke along the
- * bottom, its painted head the dock for the pill's soul bead. All now-playing
- * data comes from [[Players]]; when two or more players run, the source token
- * glows into a bubble that opens a picker.
+ * Now-playing card: edge-to-edge cover artwork blended into the pill wash,
+ * crisp title/artist marquee, source switcher chip (when multiple players run),
+ * high-contrast upright transport controls, and the signature brush-stroke seek
+ * bar docking Ame at the playback head.
  */
 PillSurface {
     id: root
@@ -25,11 +22,6 @@ PillSurface {
     readonly property bool live: Players.live
     readonly property string serviceLabel: Players.serviceLabel
 
-    /**
-     * Art only decodes while this monitor's surface is open, keyed on the track
-     * so a browser reusing one file path still reloads on a new song. The shared
-     * url means every monitor shows the same cover, never a stale neighbour.
-     */
     readonly property string coverSource: {
         if (!root.active)
             return "";
@@ -38,7 +30,6 @@ PillSurface {
             return "";
         return u.indexOf("file:") === 0 ? u + "#" + Players.trackKey : u;
     }
-    /** Latched on first decode so the fallback glyph doesn't flash back while a track change reloads behind the retained cover. */
     property bool everReady: false
     onCoverSourceChanged: if (coverSource.length === 0) everReady = false
 
@@ -49,7 +40,6 @@ PillSurface {
     property bool dragging: false
     readonly property real frac: dragging ? dragFrac : playFrac
 
-    /** Source picker is open; only reachable when more than one player runs. */
     property bool picking: false
     readonly property bool canPick: Players.pickable.length > 1
     onActiveChanged: if (!active) picking = false
@@ -88,7 +78,7 @@ PillSurface {
         return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1);
     }
 
-    onTitleChanged: if (playing && active) pulseAnim.restart()
+    onTitleChanged: if (playing && active && !Flags.reduceMotion) pulseAnim.restart()
 
     Timer {
         interval: 500
@@ -103,7 +93,7 @@ PillSurface {
         NumberAnimation { target: root; property: "sealPulse"; to: 0; duration: Motion.standard; easing.type: Motion.easeStandard }
     }
 
-    component IconSkip: Item {
+    component IconSkip: Rectangle {
         id: skip
 
         property bool can: false
@@ -111,32 +101,38 @@ PillSurface {
         signal activated()
 
         anchors.verticalCenter: parent.verticalCenter
-        implicitWidth: 15 * root.s
-        implicitHeight: 15 * root.s
-        opacity: skip.can ? 1 : 0.4
+        width: 26 * root.s
+        height: 26 * root.s
+        radius: 8 * root.s
+        color: skipArea.containsMouse && skip.can ? Theme.frameBg : "transparent"
+        border.width: skipArea.containsMouse && skip.can ? 1 : 0
+        border.color: Theme.hairSoft
+        opacity: skip.can ? 1 : 0.30
+        scale: skipArea.pressed && skip.can ? 0.92 : 1
+        Behavior on color { ColorAnimation { duration: Motion.fast } }
         Behavior on opacity { NumberAnimation { duration: Motion.fast } }
+        Behavior on scale { NumberAnimation { duration: Motion.fast } }
 
         GlyphIcon {
             anchors.centerIn: parent
             width: 15 * root.s
             height: 15 * root.s
             name: skip.icon
-            color: skipArea.containsMouse ? Theme.cream : Theme.dim
+            color: skipArea.containsMouse && skip.can ? Theme.primaryText : Theme.iconDim
             Behavior on color { ColorAnimation { duration: Motion.fast } }
         }
 
         MouseArea {
             id: skipArea
             anchors.fill: parent
-            anchors.margins: -6 * root.s
+            anchors.margins: -3 * root.s
             hoverEnabled: true
             enabled: skip.can
-            cursorShape: Qt.PointingHandCursor
+            cursorShape: skip.can ? Qt.PointingHandCursor : Qt.ArrowCursor
             onClicked: skip.activated()
         }
     }
 
-    /** Round album swatch that tags a source, falls back to a warm tile. */
     component ArtDot: ClippingRectangle {
         id: dot
         property string url: ""
@@ -147,7 +143,8 @@ PillSurface {
             source: dot.url
             sourceSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
             fillMode: Image.PreserveAspectCrop
-            asynchronous: true
+            // Icon providers build QPixmaps; doing that on the loader thread crashes Quickshell.
+            asynchronous: String(source).indexOf("image://") !== 0
             visible: status === Image.Ready
         }
     }
@@ -183,7 +180,7 @@ PillSurface {
             anchors.fill: parent
             gradient: Gradient {
                 GradientStop { position: 0.0; color: Qt.alpha(Theme.cardTop, 0.88) }
-                GradientStop { position: 1.0; color: Qt.alpha(Theme.cardBot, 0.93) }
+                GradientStop { position: 1.0; color: Qt.alpha(Theme.cardBot, 0.94) }
             }
         }
 
@@ -215,10 +212,10 @@ PillSurface {
 
             GlyphIcon {
                 anchors.centerIn: parent
-                width: 40 * root.s
+                width: 38 * root.s
                 height: width
                 name: "music"
-                color: Theme.subtle
+                color: Theme.iconDim
                 visible: !root.everReady
             }
         }
@@ -232,7 +229,7 @@ PillSurface {
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0.0; color: Qt.alpha(root.washMid, 0) }
-                GradientStop { position: 0.7; color: Qt.alpha(root.washMid, 0.8) }
+                GradientStop { position: 0.72; color: Qt.alpha(root.washMid, 0.82) }
                 GradientStop { position: 1.0; color: root.washMid }
             }
         }
@@ -244,24 +241,24 @@ PillSurface {
         anchors.right: parent.right
         anchors.rightMargin: root.edgePad
         anchors.top: parent.top
-        anchors.topMargin: 24 * root.s
+        anchors.topMargin: 22 * root.s
         spacing: 3 * root.s
 
         Marquee {
             anchors.left: parent.left
             anchors.right: parent.right
             text: root.title
-            color: Theme.cream
-            pixelSize: 17 * root.s
-            weight: Font.DemiBold
+            color: Theme.primaryText
+            pixelSize: Theme.px(16.5, root.s, 13.5)
+            weight: Font.Bold
             active: root.active
         }
         Marquee {
             anchors.left: parent.left
             anchors.right: parent.right
             text: root.artist
-            color: Theme.dim
-            pixelSize: 11.5 * root.s
+            color: Theme.secondaryText
+            pixelSize: Theme.px(11.5, root.s, 10)
             active: root.active
             visible: text.length > 0
         }
@@ -278,9 +275,9 @@ PillSurface {
         height: 34 * root.s
 
         readonly property string tail: root.live
-            ? " - Live"
-            : " / " + root.fmt(root.dragging ? root.dragFrac * root.lengthSec : root.positionSec)
-                + " - " + root.fmt(root.lengthSec)
+            ? " · Live"
+            : " · " + root.fmt(root.dragging ? root.dragFrac * root.lengthSec : root.positionSec)
+                + " / " + root.fmt(root.lengthSec)
 
         Item {
             id: infoRow
@@ -295,9 +292,11 @@ PillSurface {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: !root.canPick && root.serviceLabel.length > 0
                 text: root.serviceLabel
-                color: Theme.dim
+                textFormat: Text.PlainText
+                color: Theme.secondaryText
                 font.family: Theme.font
-                font.pixelSize: 9.5 * root.s
+                font.pixelSize: Theme.px(10, root.s, 9.5)
+                font.weight: Font.DemiBold
             }
 
             Rectangle {
@@ -305,16 +304,16 @@ PillSurface {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 visible: root.canPick
-                height: 18 * root.s
+                height: Math.max(19, Math.round(20 * root.s))
                 width: bubbleRow.width + 14 * root.s
                 radius: height / 2
-                color: Qt.alpha(Theme.verm, 0.16)
+                color: Theme.accentContainer
                 border.width: 1
-                border.color: Qt.alpha(Theme.vermLit, 0.45 + 0.35 * glow)
+                border.color: Qt.alpha(Theme.onGlow, Flags.reduceMotion ? 0.55 : (0.45 + 0.35 * glow))
 
                 property real glow: 0
                 SequentialAnimation on glow {
-                    running: srcBubble.visible && !root.picking
+                    running: srcBubble.visible && !root.picking && !Flags.reduceMotion
                     loops: Animation.Infinite
                     NumberAnimation { to: 1; duration: 1300; easing.type: Easing.InOutSine }
                     NumberAnimation { to: 0; duration: 1300; easing.type: Easing.InOutSine }
@@ -333,16 +332,18 @@ PillSurface {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: root.serviceLabel
-                        color: Theme.cream
+                        textFormat: Text.PlainText
+                        color: Theme.accentContainerInk
                         font.family: Theme.font
-                        font.pixelSize: 10 * root.s
+                        font.pixelSize: Theme.px(10, root.s, 9.5)
                         font.weight: Font.DemiBold
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "▾"
-                        color: Theme.vermLit
-                        font.pixelSize: 8 * root.s
+                        textFormat: Text.PlainText
+                        color: Theme.accentContainerInk
+                        font.pixelSize: Theme.px(9, root.s, 9)
                     }
                 }
 
@@ -361,10 +362,12 @@ PillSurface {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 text: srcLine.tail
+                textFormat: Text.PlainText
                 elide: Text.ElideRight
-                color: Theme.dim
+                color: Theme.mutedText
                 font.family: Theme.font
-                font.pixelSize: 9.5 * root.s
+                font.pixelSize: Theme.px(10, root.s, 9.5)
+                font.weight: Font.Medium
                 font.features: { "tnum": 1 }
             }
         }
@@ -404,10 +407,10 @@ PillSurface {
                         anchors.verticalCenter: parent.verticalCenter
                         height: 32 * root.s
                         width: bubInner.width + 18 * root.s
-                        radius: 11 * root.s
-                        color: isActive ? Qt.alpha(Theme.verm, 0.2) : Qt.alpha(Theme.cream, 0.045)
+                        radius: 10 * root.s
+                        color: isActive ? Theme.accentContainer : Theme.tileBg
                         border.width: 1
-                        border.color: isActive ? Theme.vermLit : Qt.alpha(Theme.cream, 0.12)
+                        border.color: isActive ? Theme.onGlow : Theme.hairSoft
 
                         Row {
                             id: bubInner
@@ -424,16 +427,18 @@ PillSurface {
                                 spacing: 0
                                 Text {
                                     text: Players.labelOf(bub.modelData)
-                                    color: bub.isActive ? Theme.bright : Theme.dim
+                                    textFormat: Text.PlainText
+                                    color: bub.isActive ? Theme.accentContainerInk : Theme.primaryText
                                     font.family: Theme.font
-                                    font.pixelSize: 11 * root.s
+                                    font.pixelSize: Theme.px(10.5, root.s, 9.5)
                                     font.weight: Font.DemiBold
                                 }
                                 Text {
                                     text: Players.nowPlayingFor(bub.modelData)
-                                    color: bub.isActive ? Theme.subtle : Theme.faint
+                                    textFormat: Text.PlainText
+                                    color: bub.isActive ? Theme.accentContainerInk : Theme.mutedText
                                     font.family: Theme.font
-                                    font.pixelSize: 8.5 * root.s
+                                    font.pixelSize: Theme.px(9, root.s, 9)
                                     elide: Text.ElideRight
                                     width: Math.min(implicitWidth, 150 * root.s)
                                 }
@@ -460,8 +465,8 @@ PillSurface {
         anchors.right: parent.right
         anchors.rightMargin: root.edgePad
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 38 * root.s
-        spacing: 14 * root.s
+        anchors.bottomMargin: 36 * root.s
+        spacing: 6 * root.s
         opacity: root.picking ? 0 : 1
         enabled: !root.picking
         Behavior on opacity { NumberAnimation { duration: Motion.fast } }
@@ -475,40 +480,34 @@ PillSurface {
         Rectangle {
             id: seal
             anchors.verticalCenter: parent.verticalCenter
-            width: 30 * root.s
-            height: 30 * root.s
-            radius: 7 * root.s
-            rotation: -1.5
-            scale: 1 + 0.08 * root.sealPulse
-
-            property real sat: root.playing ? 1 : 0
-            Behavior on sat { NumberAnimation { duration: Motion.fast; easing.type: Motion.easeStandard } }
-
-            opacity: (sealArea.enabled ? 1 : 0.4) * (0.75 + 0.25 * sat)
+            width: 34 * root.s
+            height: 34 * root.s
+            radius: 10 * root.s
+            scale: (sealArea.pressed ? 0.93 : 1) + 0.06 * root.sealPulse
+            opacity: sealArea.enabled ? 1 : 0.35
             Behavior on opacity { NumberAnimation { duration: Motion.fast } }
+            Behavior on scale { NumberAnimation { duration: Motion.fast } }
 
-            border.width: 1
-            border.color: Qt.alpha(Theme.vermLit, 0.4 + 0.4 * root.sealPulse)
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: root.mix(Theme.verm, Theme.tileBg, 0.55 - 0.27 * seal.sat) }
-                GradientStop { position: 1.0; color: root.mix(Theme.vermDeep, Theme.tileBg, 0.55 - 0.27 * seal.sat) }
-            }
+            color: root.playing ? Theme.accentFill : (sealArea.containsMouse ? Theme.frameBg : Theme.tileBg)
+            border.width: root.playing ? 0 : 1
+            border.color: sealArea.containsMouse ? Theme.frameBorder : Theme.border
+            Behavior on color { ColorAnimation { duration: Motion.fast } }
 
             GlyphIcon {
                 anchors.centerIn: parent
                 width: 15 * root.s
                 height: 15 * root.s
                 name: root.playing ? "pause" : "play"
-                color: Theme.bright
+                color: root.playing ? Theme.accentFillInk : Theme.primaryText
             }
 
             MouseArea {
                 id: sealArea
                 anchors.fill: parent
-                anchors.margins: -4 * root.s
+                anchors.margins: -3 * root.s
                 hoverEnabled: true
                 enabled: root.hasPlayer && root.player.canTogglePlaying
-                cursorShape: Qt.PointingHandCursor
+                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                 onClicked: if (root.player) root.player.togglePlaying()
             }
         }
@@ -573,7 +572,7 @@ PillSurface {
             const hTail = 2.5 * root.s;
             const hHead = 1.75 * root.s;
             const m = Math.max(2, Math.ceil(n * drawF));
-            ctx.fillStyle = Theme.verm;
+            ctx.fillStyle = Theme.vermLit;
             ctx.beginPath();
             ctx.arc(inset, waveY(0), hTail, Math.PI / 2, 3 * Math.PI / 2);
             for (let i = 0; i <= m; i++) {

@@ -134,10 +134,11 @@ PillSurface {
 
     Row {
         id: tiles
+        objectName: "powerActionRow"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: header.bottom
         anchors.topMargin: 14 * root.s
-        spacing: 12 * root.s
+        spacing: 9 * root.s
 
         Repeater {
             model: root.actions
@@ -146,7 +147,7 @@ PillSurface {
                 id: cell
                 required property int index
                 required property var modelData
-                spacing: 12 * root.s
+                spacing: 9 * root.s
 
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
@@ -166,7 +167,10 @@ PillSurface {
                     readonly property bool isHover: root.hovered === cell.modelData.key || tile.kbFocus
                     readonly property bool holding: heat.holding
                     readonly property bool lit: isHover || tile.holding
-                    readonly property color accent: cell.modelData.confirm ? Theme.vermLit : Theme.cream
+                    readonly property color accent: cell.modelData.confirm ? (Theme.isLight ? Theme.danger : Theme.vermLit) : Theme.cream
+
+                    Accessible.role: Accessible.Button
+                    Accessible.name: cell.modelData.confirm ? cell.modelData.label + " (hold to confirm)" : cell.modelData.label
 
                     onKbFocusChanged: {
                         if (!tile.kbFocus)

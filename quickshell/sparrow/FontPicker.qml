@@ -1,17 +1,12 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 import "Singletons"
 
 /**
- * FONT sub-surface: a searchable list of every installed family, each row
- * rendering its own name as a live preview so the user reads the shape before
- * picking. A click writes the family to Flags.uiFont, which Theme.font reads back
- * through a validated ternary so the whole shell re-renders at once; the leading
- * reset row writes "" to fall back to the system-installed Inter Black default. The
- * current pick carries the vermilion tint. Reached from Appearance and morphs
- * back to it on the back chevron or an empty click.
+ * FONT sub-surface: searchable list of installed font families with live
+ * specimen preview, upgraded SparrowSearchField, overflow ScrollCue, and
+ * high-contrast selected check state.
  */
 SettingsSurface {
     id: root
@@ -22,30 +17,13 @@ SettingsSurface {
 
     property string query: ""
     property int focusIndex: 0
-
-    /**
-     * Window position of the last hover event allowed to move the highlight.
-     * Rows sliding under a stationary cursor during keyboard scrolling repeat
-     * the same window point and must not steal the selection.
-     */
     property point lastPointer: Qt.point(-1, -1)
 
-    readonly property string resetLabel: "Sparrow default (Inter Black)"
-
-    /**
-     * The only Noto families kept in the list. Noto ships hundreds of per-script
-     * variants (Noto Sans Arabic, Noto Serif Devanagari and the like) that flood
-     * the picker and never serve as a UI font, so every other Noto family is
-     * dropped, trimming the list from ~690 entries to ~120.
-     */
+    readonly property string resetLabel: "Sparrow default (" + Theme.defaultFont + ")"
+    readonly property real rowH: Math.round(32 * root.s)
+    readonly property int maxVisibleRows: 7
     readonly property var notoKeep: ["Noto Sans", "Noto Serif", "Noto Sans Mono"]
 
-    /**
-     * Deduped, sorted family list with the reset entry prepended, then narrowed by
-     * a case-insensitive substring on the live query. The reset row carries an
-     * empty family so a click clears Flags.uiFont; the search never hides it, so the
-     * fallback stays one tap away.
-     */
     readonly property var families: {
         var seen = {};
         var out = [];
@@ -75,7 +53,6 @@ SettingsSurface {
         Flags.uiFont = family;
     }
 
-    /** Slide the keyboard highlight by dir (+1 down, -1 up), clamped and kept in view. */
     function move(dir) {
         if (root.families.length === 0)
             return;
@@ -92,7 +69,7 @@ SettingsSurface {
     onActiveChanged: {
         if (active) {
             focusIndex = 0;
-            Qt.callLater(searchField.forceActiveFocus);
+            Qt.callLater(searchField.input.forceActiveFocus);
         } else {
             query = "";
             searchField.text = "";
@@ -104,77 +81,45 @@ SettingsSurface {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        spacing: 0
+        spacing: 10 * root.s
 
         SettingsHeader {
             s: root.s
             title: "FONT"
             showBack: true
+            showDivider: true
         }
 
-        Item { width: 1; height: 10 * root.s }
-
-        Item {
+        SparrowSearchField {
+            id: searchField
             width: parent.width
-            height: 28 * root.s
-
-            TextField {
-                id: searchField
-                anchors.left: parent.left
-                anchors.leftMargin: 8 * root.s
-                anchors.right: parent.right
-                anchors.rightMargin: 4 * root.s
-                anchors.verticalCenter: parent.verticalCenter
-                background: null
-                padding: 0
-                color: Theme.cream
-                font.family: Theme.font
-                font.pixelSize: 13 * root.s
-                placeholderText: "search fonts"
-                placeholderTextColor: Theme.faint
-                selectByMouse: true
-                selectionColor: Theme.verm
-                onTextChanged: {
-                    root.query = text;
-                    root.focusIndex = 0;
-                }
-                Keys.onPressed: (e) => {
-                    if (e.key === Qt.Key_Down) {
-                        root.move(1);
-                        e.accepted = true;
-                    } else if (e.key === Qt.Key_Up) {
-                        root.move(-1);
-                        e.accepted = true;
-                    } else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
-                        root.activate();
-                        e.accepted = true;
-                    }
-                }
+            s: root.s
+            placeholder: "Search fonts"
+            counterText: String(root.families.length)
+            onTextChanged: {
+                root.query = text;
+                root.focusIndex = 0;
             }
-
-            Rectangle {
-                anchors.left: searchField.left
-                anchors.right: searchField.right
-                anchors.top: searchField.bottom
-                anchors.topMargin: 3 * root.s
-                height: 1
-                color: Theme.faint
-                opacity: searchField.activeFocus ? 0.7 : 0.18
-                Behavior on opacity { NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard } }
-            }
+            onMoved: (d) => root.move(d)
+            onAccepted: root.activate()
+            onDismissed: root.goBack()
         }
 
-        Item { width: 1; height: 8 * root.s }
-
-        Item {
+        Rectangle {
             id: listFrame
             width: parent.width
-            height: Math.min(list.contentHeight, 280 * root.s)
+            readonly property real maxListH: root.maxVisibleRows * root.rowH + (root.maxVisibleRows - 1) * list.spacing
+            height: Math.min(list.contentHeight, maxListH) + (Theme.studio ? 8 * root.s : 0)
+            radius: Theme.styleGroupRadius * root.s
+            color: Theme.styleGroupBg
+            border.width: 0
 
             ListView {
                 id: list
                 anchors.fill: parent
+                anchors.margins: Theme.studio ? 4 * root.s : 0
                 clip: true
+                spacing: 2 * root.s
                 boundsBehavior: Flickable.StopAtBounds
                 model: root.families
 
@@ -190,7 +135,7 @@ SettingsSurface {
                     readonly property bool focused: root.focusIndex === frow.index
 
                     width: ListView.view.width
-                    height: 36 * root.s
+                    height: root.rowH
 
                     MouseArea {
                         id: rowArea
@@ -209,41 +154,61 @@ SettingsSurface {
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.topMargin: 2 * root.s
-                        anchors.bottomMargin: 2 * root.s
-                        radius: 9 * root.s
-                        color: frow.selected
-                            ? Qt.alpha(Theme.vermLit, 0.14)
-                            : (frow.focused ? Theme.frameBg : "transparent")
+                        radius: Theme.styleControlRadius * root.s
+                        color: frow.selected ? Theme.styleActiveBg
+                            : (frow.focused ? Theme.styleHoverBg : "transparent")
+                        border.width: frow.selected ? (Theme.studio ? 0 : 1) : (frow.focused ? 1 : 0)
+                        border.color: frow.selected ? Theme.styleActiveBorder : Qt.alpha(Theme.focusRing, 0.55)
                         Behavior on color { ColorAnimation { duration: Motion.fast } }
                     }
 
                     Text {
                         anchors.left: parent.left
-                        anchors.leftMargin: 12 * root.s
+                        anchors.leftMargin: 10 * root.s
                         anchors.right: tick.left
                         anchors.rightMargin: 10 * root.s
                         anchors.verticalCenter: parent.verticalCenter
                         text: frow.modelData.label
-                        color: frow.selected ? Theme.vermLit : Theme.cream
-                        font.family: frow.isReset ? Theme.font : frow.modelData.family
-                        font.pixelSize: 14 * root.s
+                        textFormat: Text.PlainText
+                        color: frow.selected ? Theme.styleActiveInk : Theme.primaryText
+                        font.family: frow.isReset ? Theme.defaultFont : frow.modelData.family
+                        font.pixelSize: Theme.px(12, root.s, 10.5)
                         font.weight: frow.selected ? Font.DemiBold : Font.Medium
                         elide: Text.ElideRight
                     }
 
-                    Rectangle {
+                    GlyphIcon {
                         id: tick
                         anchors.right: parent.right
-                        anchors.rightMargin: 14 * root.s
+                        anchors.rightMargin: 10 * root.s
                         anchors.verticalCenter: parent.verticalCenter
                         visible: frow.selected
-                        width: 6 * root.s
-                        height: 6 * root.s
-                        radius: width / 2
-                        color: Theme.vermLit
+                        width: 14 * root.s
+                        height: 14 * root.s
+                        name: "check"
+                        color: Theme.styleActiveInk
+                        stroke: 2.2
                     }
                 }
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 24 * root.s
+                z: 5
+                visible: list.contentHeight > list.height + 2
+                    && (list.visibleArea.yPosition + list.visibleArea.heightRatio) < 0.99
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: Theme.cardBot }
+                }
+            }
+
+            ScrollCue {
+                flick: list
+                s: root.s
             }
 
             WheelScroller {

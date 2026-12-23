@@ -78,6 +78,57 @@ Singleton {
     readonly property bool externalRecording: owner === "gsr-ui" || owner === "external"
     readonly property bool canStop: ownsRecorder || (owner === "gsr-ui" && detectedCanStop
         && !recProc.running && !externalStopProc.running)
+    property var lastCapture: null
+    property string captureTarget: ""
+    property bool replayAvailable: false
+    property bool replayActive: false
+    property string replayFeedback: ""
+    readonly property bool replayBusy: replayCommand.running
+
+    function replayAction(action) {
+        if (!replayAvailable || replayBusy || recording || ownsRecorder || counting
+                || (action === "start-replay" ? replayActive
+                    : !replayActive || (action !== "stop-replay" && action !== "replay-save")))
+            return;
+        replayFeedback = "";
+        replayCommand.action = action;
+        replayCommand.command = action === "start-replay"
+            ? ["python3", Quickshell.shellPath("scripts/gsr_replay.py")]
+            : ["timeout", "4", "gsr-ui-cli", action];
+        replayCommand.running = true;
+    }
+
+    onRecorderOpenChanged: if (recorderOpen && !replayStatus.running) replayStatus.running = true
+
+    Timer {
+        interval: 4000
+        repeat: true
+        running: root.recorderOpen
+        onTriggered: if (!replayStatus.running && !replayCommand.running) replayStatus.running = true
+    }
+
+    Process {
+        id: replayStatus
+        command: ["timeout", "3", "gsr-ui-cli", "recording-status"]
+        stdout: StdioCollector { id: replayStatusOutput }
+        onExited: code => {
+            root.replayAvailable = code === 0;
+            root.replayActive = code === 0 && replayStatusOutput.text.trim().split(/\s+/).includes("replay");
+        }
+    }
+
+    Process {
+        id: replayCommand
+        property string action: ""
+        onExited: code => {
+            root.replayFeedback = action === "start-replay" && code === 3 ? "Another replay buffer is running"
+                : code !== 0 ? "Replay request failed"
+                : action === "replay-save" ? "Clip save requested" : "";
+            if (!replayStatus.running)
+                replayStatus.running = true;
+        }
+    }
+
     property bool recorderOpen: false
     /** True while the external XDG folder chooser owns focus, so the Pill layer releases its full-screen input grab. */
     property bool folderPickerOpen: false
@@ -118,6 +169,7 @@ Singleton {
      */
     function beginCountdown(token) {
         pendingTarget = token;
+        root.captureTarget = /^\d+x\d+[+-]/.test(token) ? "Window / region" : token;
         var n = Flags.recordCountdown;
         if (n > 0) {
             countdown = n;
@@ -269,6 +321,7 @@ Singleton {
     function start(captureToken) {
         if (recording || recProc.running)
             return;
+        root.captureTarget = /^\d+x\d+[+-]/.test(captureToken) ? "Window / region" : captureToken;
         var file = outDir + "/recording_" + timestamp() + ".mp4";
         mkdirProc.command = ["mkdir", "-p", outDir];
         mkdirProc.pendingToken = captureToken;
@@ -403,6 +456,7 @@ Singleton {
                     "Recording failed", msg.length > 0 ? msg : "gpu-screen-recorder exited " + exitCode];
                 failProc.running = true;
             } else {
+                root.lastCapture = {path: root.currentFile, directory: root.outDir, savedAt: Date.now()};
                 savedProc.running = true;
                 Qt.callLater(root.refreshRecent);
             }

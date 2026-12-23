@@ -32,7 +32,19 @@ Item {
      */
     readonly property var range: {
         void Niri.workspaces;
-        return Niri.workspacesForOutput(screenName);
+        // Parking workspaces show as the pinned capsule, not as dots.
+        return Niri.workspacesForOutput(screenName).filter(function(ws) {
+            return !Parking.isParking(ws);
+        });
+    }
+
+    readonly property var parkedSpace: {
+        void Niri.workspaces;
+        return Parking.spaceForOutput(screenName);
+    }
+    readonly property int parkedCount: {
+        void Niri.windows;
+        return parkedSpace ? Niri.windowsForWorkspace(parkedSpace.id).length : 0;
     }
 
     readonly property int activeWorkspaceId: {
@@ -77,7 +89,7 @@ Item {
         );
     }
 
-    implicitWidth: row.implicitWidth
+    implicitWidth: row.implicitWidth + (parked.visible ? parked.width + gap : 0)
     implicitHeight: row.implicitHeight
 
     RowLayout {
@@ -158,6 +170,74 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    Rectangle {
+        id: parked
+        readonly property bool showing: workspaces.parkedSpace !== null
+            && workspaces.activeWorkspaceId === workspaces.parkedSpace.id
+
+        anchors.left: row.right
+        anchors.leftMargin: workspaces.gap
+        anchors.verticalCenter: parent.verticalCenter
+        visible: workspaces.parkedCount > 0
+        width: parkedRow.implicitWidth + 10 * workspaces.s
+        height: 18 * workspaces.s
+        radius: height / 2
+        color: showing ? Theme.accentContainer : "transparent"
+        border.width: 1
+        border.color: parkedArea.containsMouse ? Theme.focusRing : Theme.hair
+        Accessible.role: Accessible.Button
+        Accessible.name: workspaces.parkedCount + " parked windows. Show them"
+
+        Row {
+            id: parkedRow
+            anchors.centerIn: parent
+            spacing: 3 * workspaces.s
+            GlyphIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 10 * workspaces.s
+                height: width
+                name: "layers"
+                color: parked.showing ? Theme.accentContainerInk : Theme.secondaryText
+                stroke: 1.8
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: workspaces.parkedCount
+                color: parked.showing ? Theme.accentContainerInk : Theme.secondaryText
+                font.family: Theme.font
+                font.pixelSize: Theme.px(10, workspaces.s, 9)
+                font.weight: Font.DemiBold
+                font.features: { "tnum": 1 }
+            }
+        }
+
+        MouseArea {
+            id: parkedArea
+            anchors.fill: parent
+            anchors.margins: -4 * workspaces.s
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            cursorShape: Qt.PointingHandCursor
+            onClicked: (e) => {
+                if (e.button === Qt.RightButton) {
+                    const list = Parking.windowsForOutput(workspaces.screenName);
+                    if (list.length)
+                        Parking.restore(list[list.length - 1].id);
+                } else {
+                    Niri.focusWorkspace(workspaces.parkedSpace.id);
+                }
+            }
+        }
+
+        Tooltip {
+            s: workspaces.s
+            placement: "below"
+            title: workspaces.parkedCount + " parked"
+            desc: "Click to show · right-click to return one"
+            show: parkedArea.containsMouse
         }
     }
 }

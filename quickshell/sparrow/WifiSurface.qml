@@ -77,6 +77,8 @@ PillSurface {
     property string hsError: ""
     property bool hsReveal: false
     property bool hsUpstream: false
+    property bool hsExpanded: false
+    readonly property bool hsDetailsVisible: hsActive || hsExpanded || hsEdit.length > 0 || hsError.length > 0
 
     /**
      * Draft of the password being typed for `expandedSsid`. Lives on the root so
@@ -88,7 +90,7 @@ PillSurface {
     property string attemptSsid: ""
     property bool attemptWasKnown: false
 
-    implicitHeight: hsBlock.y + hsBlock.height
+    implicitHeight: root.wifiOn ? (hsBlock.y + hsBlock.height) : (listFrame.y + listFrame.height)
 
     function isSecured(ssid) {
         var sec = securityMap[ssid];
@@ -265,6 +267,7 @@ PillSurface {
             hsError = "";
             hsDraft = "";
             hsReveal = false;
+            hsExpanded = false;
             hidePassword();
         }
     }
@@ -663,51 +666,59 @@ PillSurface {
 
         Row {
             anchors.left: parent.left
+            anchors.right: headerRight.left
+            anchors.rightMargin: 8 * root.s
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 0
+            spacing: 7 * root.s
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "WIFI"
-                color: Theme.subtle
+                text: "WI-FI"
+                textFormat: Text.PlainText
+                color: Theme.sectionText
                 font.family: Theme.font
-                font.pixelSize: 10 * root.s
+                font.pixelSize: Theme.px(10, root.s, 9.5)
                 font.weight: Font.DemiBold
                 font.capitalization: Font.AllUppercase
                 font.letterSpacing: 1.6 * root.s
             }
 
-            Text {
+            StatusChip {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "· " + root.statusText
-                color: root.activeNet ? Theme.vermLit : Theme.secondaryText
-                font.family: Theme.font
-                font.pixelSize: 9.5 * root.s
-                font.weight: Font.Medium
-                elide: Text.ElideRight
+                s: root.s
+                text: root.statusText
+                tone: root.activeNet ? "accent" : "muted"
             }
         }
 
         Row {
+            id: headerRight
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 12 * root.s
+            spacing: 8 * root.s
 
-            Item {
+            Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: root.wifiOn
-                width: 16 * root.s
-                height: 16 * root.s
+                width: 24 * root.s
+                height: 24 * root.s
+                radius: Motion.rSmall * root.s
+                color: reloadArea.containsMouse ? Theme.frameBg : Theme.tileBg
+                border.width: 1
+                border.color: root.scanning ? Qt.alpha(Theme.onGlow, 0.5)
+                    : (reloadArea.containsMouse ? Theme.frameBorder : Theme.hairSoft)
 
                 GlyphIcon {
                     id: reloadGlyph
-                    anchors.fill: parent
+                    anchors.centerIn: parent
+                    width: 14 * root.s
+                    height: 14 * root.s
                     name: "reboot"
-                    color: root.scanning ? Theme.flameGlow : (reloadArea.containsMouse ? Theme.cream : Theme.iconDim)
+                    color: root.scanning ? Theme.accentText : (reloadArea.containsMouse ? Theme.primaryText : Theme.iconDim)
                     stroke: 1.8
 
                     RotationAnimator {
                         target: reloadGlyph
-                        running: root.scanning
+                        running: root.scanning && !Flags.reduceMotion
                         from: 0
                         to: 360
                         duration: 1000
@@ -719,7 +730,7 @@ PillSurface {
                 MouseArea {
                     id: reloadArea
                     anchors.fill: parent
-                    anchors.margins: -6 * root.s
+                    anchors.margins: -4 * root.s
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.scanning ? root.stopScan() : root.startScan()
@@ -754,15 +765,25 @@ PillSurface {
         anchors.topMargin: 8 * root.s
         anchors.left: parent.left
         anchors.right: parent.right
-        height: root.wifiOn ? Math.min(Math.max(netCol.implicitHeight, 26 * root.s), 280 * root.s) : 0
+        readonly property bool showEmpty: !root.wifiOn || root.nets.length === 0
+        height: showEmpty ? wifiEmpty.implicitHeight : Math.min(netCol.implicitHeight, 260 * root.s)
 
-        Text {
-            anchors.centerIn: parent
-            visible: root.wifiOn && root.nets.length === 0
-            text: "Searching networks…"
-            color: Theme.faint
-            font.family: Theme.font
-            font.pixelSize: 10.5 * root.s
+        EmptyState {
+            id: wifiEmpty
+            visible: listFrame.showEmpty
+            anchors.top: parent.top
+            s: root.s
+            compact: true
+            glyph: "wifi"
+            title: !root.wifiOn ? "Wi-Fi is off" : "Searching networks…"
+            subtitle: !root.wifiOn ? "Turn on Wi-Fi to browse available access points."
+                : "Scanning nearby wireless networks."
+            actionLabel: !root.wifiOn ? "Turn on" : ""
+            actionVariant: "primary"
+            onActionTriggered: {
+                if (typeof Networking !== "undefined" && Networking)
+                    Networking.wifiEnabled = true;
+            }
         }
 
         Flickable {
@@ -920,102 +941,35 @@ PillSurface {
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 6 * root.s
 
-                                Rectangle {
-                                    id: primaryBtn
+                                ActionButton {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: primaryLabel.implicitWidth + 20 * root.s
-                                    height: 22 * root.s
-                                    radius: 7 * root.s
-                                    color: primaryArea.containsMouse ? Theme.tileBg : "transparent"
-                                    border.width: 1
-                                    border.color: primaryArea.containsMouse ? Theme.vermDim : Theme.border
-
-                                    Text {
-                                        id: primaryLabel
-                                        anchors.centerIn: parent
-                                        text: netItem.isActive ? "Disconnect" : "Connect"
-                                        color: Theme.cream
-                                        font.family: Theme.font
-                                        font.pixelSize: 10 * root.s
-                                        font.weight: Font.DemiBold
-                                        font.letterSpacing: 0.3 * root.s
-                                    }
-
-                                    MouseArea {
-                                        id: primaryArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: netItem.isActive
-                                            ? root.disconnectNetwork(netItem.modelData)
-                                            : root.connectKnown(netItem.modelData)
-                                    }
+                                    s: root.s
+                                    compact: true
+                                    text: netItem.isActive ? "Disconnect" : "Connect"
+                                    variant: netItem.isActive ? "secondary" : "primary"
+                                    onClicked: netItem.isActive
+                                        ? root.disconnectNetwork(netItem.modelData)
+                                        : root.connectKnown(netItem.modelData)
                                 }
 
-                                Rectangle {
-                                    id: revealBtn
+                                ActionButton {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: netItem.known
-                                    readonly property bool shown: root.revealedSsid === netItem.ssid
-                                    width: revealLabel.implicitWidth + 20 * root.s
-                                    height: 22 * root.s
-                                    radius: 7 * root.s
-                                    color: revealArea.containsMouse ? Theme.tileBg : "transparent"
-                                    border.width: 1
-                                    border.color: revealBtn.shown
-                                        ? Theme.vermDim
-                                        : (revealArea.containsMouse ? Theme.vermDim : Theme.border)
-
-                                    Text {
-                                        id: revealLabel
-                                        anchors.centerIn: parent
-                                        text: revealBtn.shown ? "Hide" : "Show"
-                                        color: Theme.cream
-                                        font.family: Theme.font
-                                        font.pixelSize: 10 * root.s
-                                        font.weight: Font.DemiBold
-                                        font.letterSpacing: 0.3 * root.s
-                                    }
-
-                                    MouseArea {
-                                        id: revealArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.revealPassword(netItem.ssid)
-                                    }
+                                    s: root.s
+                                    compact: true
+                                    active: root.revealedSsid === netItem.ssid
+                                    text: root.revealedSsid === netItem.ssid ? "Hide" : "Show"
+                                    variant: "secondary"
+                                    onClicked: root.revealPassword(netItem.ssid)
                                 }
 
-                                Rectangle {
-                                    id: forgetBtn
+                                ActionButton {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: forgetLabel.implicitWidth + 20 * root.s
-                                    height: 22 * root.s
-                                    radius: 7 * root.s
-                                    color: forgetArea.containsMouse
-                                        ? Qt.rgba(Theme.verm.r, Theme.verm.g, Theme.verm.b, 0.2)
-                                        : Qt.rgba(Theme.verm.r, Theme.verm.g, Theme.verm.b, 0.12)
-                                    border.width: 1
-                                    border.color: Qt.rgba(Theme.vermLit.r, Theme.vermLit.g, Theme.vermLit.b, 0.45)
-
-                                    Text {
-                                        id: forgetLabel
-                                        anchors.centerIn: parent
-                                        text: "Forget"
-                                        color: Theme.vermLit
-                                        font.family: Theme.font
-                                        font.pixelSize: 10 * root.s
-                                        font.weight: Font.DemiBold
-                                        font.letterSpacing: 0.3 * root.s
-                                    }
-
-                                    MouseArea {
-                                        id: forgetArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.forgetNetwork(netItem.ssid)
-                                    }
+                                    s: root.s
+                                    compact: true
+                                    text: "Forget"
+                                    variant: "danger"
+                                    onClicked: root.forgetNetwork(netItem.ssid)
                                 }
                             }
                         }
@@ -1092,7 +1046,7 @@ PillSurface {
                                 font.pixelSize: 11.5 * root.s
                                 echoMode: TextInput.Password
                                 placeholderText: "Password"
-                                placeholderTextColor: Theme.faint
+                                placeholderTextColor: Theme.mutedText
                                 selectByMouse: true
                                 selectionColor: Theme.verm
                                 onTextEdited: root.pwDraft = text
@@ -1156,6 +1110,11 @@ PillSurface {
                     }
                 }
             }
+        }
+
+        ScrollCue {
+            flick: netFlick
+            s: root.s
         }
 
         WheelScroller {
@@ -1226,7 +1185,7 @@ PillSurface {
                     anchors.verticalCenter: parent.verticalCenter
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    text: cr.value.length ? (cr.secret && !root.hsReveal ? "••••••••" : cr.value) : "tap to set"
+                    text: cr.value.length ? (cr.secret && !root.hsReveal ? "••••••••" : cr.value) : "Click to set"
                     color: cr.value.length ? Theme.primaryText : Theme.mutedText
                     font.family: Theme.font
                     font.pixelSize: 12 * root.s
@@ -1260,7 +1219,7 @@ PillSurface {
                     font.family: Theme.font
                     font.pixelSize: 12 * root.s
                     placeholderText: cr.field === "pw" ? "8–63 characters" : "Name"
-                    placeholderTextColor: Theme.faint
+                    placeholderTextColor: Theme.mutedText
                     selectByMouse: true
                     selectionColor: Theme.verm
                     text: cr.editing ? root.hsDraft : ""
@@ -1294,45 +1253,73 @@ PillSurface {
 
             Rectangle {
                 width: parent.width
-                height: 34 * root.s
+                height: 38 * root.s
                 radius: 10 * root.s
-                color: root.hsActive ? Theme.frameBg : "transparent"
+                color: root.hsActive ? Theme.frameBg : Theme.tileBg
+                border.width: 1
+                border.color: root.hsActive ? Qt.alpha(Theme.onGlow, 0.45) : Theme.hairSoft
+
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.rightMargin: 44 * root.s
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.hsExpanded = !root.hsExpanded
+                }
 
                 GlyphIcon {
                     id: hsGlyph
                     anchors.left: parent.left
-                    anchors.leftMargin: 8 * root.s
+                    anchors.leftMargin: 10 * root.s
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 17 * root.s
-                    height: 17 * root.s
+                    width: 16 * root.s
+                    height: 16 * root.s
                     name: "hotspot"
-                    color: root.hsActive ? Theme.flameGlow : Theme.iconDim
-                    stroke: 1.7
+                    color: root.hsActive ? Theme.accentText : Theme.iconDim
+                    stroke: 1.8
                 }
 
                 Column {
                     anchors.left: hsGlyph.right
-                    anchors.leftMargin: 11 * root.s
+                    anchors.leftMargin: 10 * root.s
+                    anchors.right: hsChevron.left
+                    anchors.rightMargin: 6 * root.s
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 1 * root.s
 
                     Text {
                         text: "Hotspot"
-                        color: Theme.cream
+                        textFormat: Text.PlainText
+                        color: Theme.primaryText
                         font.family: Theme.font
-                        font.pixelSize: 12.5 * root.s
+                        font.pixelSize: Theme.px(12, root.s, 10.5)
                         font.weight: Font.DemiBold
                     }
                     Text {
-                        text: root.hsBusy ? "…" : (root.hsActive ? (root.hsUpstream ? "Active" : "No upstream connection") : "Off")
+                        text: root.hsBusy ? "Applying…" : (root.hsActive ? (root.hsUpstream ? "Active" : "No upstream connection") : "Off · Click to configure")
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        width: parent.width
                         color: root.hsActive ? Theme.secondaryText : Theme.mutedText
                         font.family: Theme.font
-                        font.pixelSize: 9.5 * root.s
+                        font.pixelSize: Theme.px(9.5, root.s, 9)
                         font.weight: Font.Medium
                     }
                 }
 
+                GlyphIcon {
+                    id: hsChevron
+                    anchors.right: hsToggle.left
+                    anchors.rightMargin: 8 * root.s
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 13 * root.s
+                    height: 13 * root.s
+                    name: root.hsDetailsVisible ? "chevron-up" : "chevron-down"
+                    color: Theme.iconDim
+                    stroke: 2.0
+                }
+
                 LinkToggle {
+                    id: hsToggle
                     s: root.s
                     anchors.right: parent.right
                     anchors.rightMargin: 8 * root.s
@@ -1350,12 +1337,14 @@ PillSurface {
             }
 
             CredRow {
+                visible: root.hsDetailsVisible
                 field: "name"
                 label: "Network"
                 value: root.hsName
             }
 
             CredRow {
+                visible: root.hsDetailsVisible
                 field: "pw"
                 label: "Password"
                 value: root.hsPw

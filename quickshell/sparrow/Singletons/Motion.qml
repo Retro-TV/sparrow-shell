@@ -9,7 +9,11 @@ Singleton {
     readonly property int morph:    Math.round((Theme.tokens.motion ? Theme.tokens.motion.morph : 420) * mult)
     readonly property int shapeshift: Math.round((Theme.tokens.motion ? Theme.tokens.motion.shapeshift : 820) * mult)
     readonly property int glide:    Math.round((Theme.tokens.motion ? Theme.tokens.motion.glide : 260) * mult)
-    readonly property int heat:     Math.round(1100 * mult)
+    /** Hold-to-confirm is a safeguard: reduced motion must not shorten it. */
+    readonly property int heat:     1100
+    /** Pill content handoff: old face out, then new face in. */
+    readonly property int contentOut: Flags.reduceMotion ? 0 : 70
+    readonly property int contentIn:  Flags.reduceMotion ? 90 : 110
     readonly property int easeStandard: Easing.OutCubic
     readonly property int easeMorph:    Easing.BezierSpline
 

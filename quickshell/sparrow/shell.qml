@@ -7,6 +7,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import "Singletons"
 import "lib/monitors.js" as Mon
+import "lib/pill-state.js" as PillState
 
 /**
  * Washi pill top shell. Each monitor carries two layer-shell windows:
@@ -22,7 +23,7 @@ import "lib/monitors.js" as Mon
  * Input is routed by the window mask. While the pill is collapsed the mask is
  * its rect (or the narrow top-edge reveal target in hover mode), so the rest of
  * the screen clicks through to windows.
- * While the pill is expanded (hovered/pinned) or a surface is open the mask is
+ * While the pill is peeked (keybind) or a surface is open the mask is
  * cleared so the whole layer catches clicks. A backdrop press dismisses, and
  * keyboard focus is taken on demand so Escape closes the open surface.
  */
@@ -32,6 +33,25 @@ ShellRoot {
     property string openMon: ""
     property string openSurface: ""
     property string peekMon: ""
+    property var activeTray: null
+
+    function dismissTrayMenu() {
+        root.activeTray = null;
+    }
+
+    function showTrayMenu(tray) {
+        if (root.openSurface.length === 0 && !ScreenRec.quickChoosing
+                && !ScreenRec.folderPickerOpen && !ScreenLock.locked)
+            root.activeTray = tray;
+    }
+    Connections {
+        target: ScreenLock
+        function onLockedChanged() {
+            if (ScreenLock.locked)
+                root.dismissTrayMenu();
+        }
+    }
+
     property var readyPillScreens: ({})
     property bool autoOnboardingOpened: false
     property real niriLayoutGaps: 8
@@ -192,7 +212,42 @@ ShellRoot {
         && Quickshell.screens.length > 0
         && !Quickshell.screens.some(function (screen) { return root.pillEnabledOnScreen(screen); })
 
+    /** Where a toast may be drawn right now; Notifs routes from this. */
+    readonly property var notificationOutputs: Quickshell.screens.map(function (screen) {
+        return {
+            name: screen.name,
+            number: Niri.monitorNumberForOutput(screen.name),
+            presentable: (root.pillEnabledOnScreen(screen) || root.noDisplaysSelected)
+                && !root.hasFullscreenToplevelOnScreen(screen.name)
+                && !ScreenLock.locked && !ScreenRec.folderPickerOpen,
+            busy: (root.openMon === screen.name && root.openSurface.length > 0)
+                || (root.activeTray !== null && root.activeTray.pillBody.screenName === screen.name)
+                || (ScreenRec.quickMon === screen.name && ScreenRec.quickChoosing)
+        };
+    })
+    readonly property string notificationFocus: root.focusedScreenName()
+
+    function publishOutputs() {
+        Notifs.setOutputs(root.notificationOutputs, root.notificationFocus);
+    }
+
+    onNotificationOutputsChanged: publishOutputs()
+    onNotificationFocusChanged: publishOutputs()
+
+    Binding {
+        target: PaseoStatus
+        property: "enabled"
+        value: Flags.paseoEnabled
+    }
+
+    Binding {
+        target: Notifs
+        property: "inboxOpen"
+        value: root.openSurface === "link"
+    }
+
     Component.onCompleted: {
+        publishOutputs();
         refresh();
         ScreenLock.initialize();
         Devices.restore();
@@ -200,6 +255,9 @@ ShellRoot {
         Walls.startSessionRestore();
         // Probe and restore optional Night Light in the main session, not on UI open.
         NightLight.probe();
+        // Restores running timers and fires any that ended while the shell was down.
+        Timers.initialize();
+        ClipboardHistory.initialize();
         void Niri.focusedOutput;
         sessionEnvironment.running = true;
     }
@@ -244,6 +302,7 @@ ShellRoot {
      * keybind scripts need only their Sparrow IPC call to open a surface.
      */
     function toggleSurface(mon, surface) {
+        root.dismissTrayMenu();
         if (!mon || mon.length === 0)
             mon = root.focusedScreenName();
         if (root.openMon === mon && root.openSurface === surface) {
@@ -257,6 +316,10 @@ ShellRoot {
     }
 
     function close() {
+        if (root.activeTray) {
+            root.dismissTrayMenu();
+            return;
+        }
         if (root.openSurface === "getting-started")
             Flags.completeOnboarding();
         root.openMon = "";
@@ -312,6 +375,7 @@ ShellRoot {
          * the focused monitor `mon`, so only that pill renders it.
          */
         function quickRecord(mon: string): void {
+            root.dismissTrayMenu();
             if (ScreenRec.recording) {
                 ScreenRec.stop();
             } else if (ScreenRec.counting) {
@@ -324,6 +388,14 @@ ShellRoot {
                 ScreenRec.quickScreenChoosing = false;
                 ScreenRec.quickChoosing = true;
             }
+        }
+        /** Park the focused window, or return it when it is already parked. */
+        function park(): void { Parking.toggleFocused(); }
+        function diagnostics(mon: string): void { root.toggleSurface(mon, "diagnostics"); }
+        function cast(mon: string): void { root.toggleSurface(mon, "cast"); }
+        function agents(mon: string): void {
+            if (PaseoStatus.enabled)
+                root.toggleSurface(mon, "agents");
         }
         function sysmon(mon: string): void { root.toggleSurface(mon, "sysmon"); }
         function system(mon: string): void { root.toggleSurface(mon, "sysmon"); }
@@ -394,6 +466,14 @@ ShellRoot {
     }
 
     Connections {
+        target: Cards
+        function onOpenInbox() {
+            if (root.openSurface !== "link")
+                root.toggleSurface("", "link");
+        }
+    }
+
+    Connections {
         target: Flags
         function onOnboardingStateReadyChanged() { root.tryAutoOpenOnboarding(); }
     }
@@ -415,7 +495,7 @@ ShellRoot {
             readonly property string outputIdentity: root.outputIdentityForScreen(modelData)
             readonly property real s: root.screenPillBaseScale(modelData) * Flags.uiScaleForOutput(outputIdentity)
             readonly property real topGap: 8 * Flags.topGapForOutput(outputIdentity) * s
-            readonly property real restHeight: 38 * s
+            readonly property real restHeight: 36 * s
             readonly property real pillGapOffset: Math.max(-root.niriLayoutGaps,
                 Flags.pillGapForOutput(outputIdentity))
 
@@ -449,8 +529,10 @@ ShellRoot {
             readonly property real topGap: 8 * Flags.topGapForOutput(outputIdentity) * s
             readonly property string surface: root.openMon === modelData.name ? root.openSurface : ""
             readonly property bool surfaceOpen: surface.length > 0
+            readonly property bool ownsTray: root.activeTray !== null && root.activeTray === pill.tray
             readonly property bool modal: !ScreenRec.folderPickerOpen
-                && (surfaceOpen || pill.held || pill.quickChoosing)
+                && (surfaceOpen || pill.quickChoosing || root.activeTray !== null
+                    || root.peekMon === modelData.name)
 
             /** A fullscreen client always owns this output; no surface or peek
              * state may summon the pill above it. */
@@ -462,10 +544,17 @@ ShellRoot {
             property bool edgeHovered: false
             property bool pillPointerHovered: false
             property bool hoverRevealed: false
-            readonly property bool keepHoverRevealed: edgeHovered || pill.hovered
-                || pill.hoverLatch || surfaceOpen || pill.held || pill.quickChoosing
-                || pill.mode === "toast" || pill.mode === "osd"
-                || pill.mode === "quickCount" || pill.mode === "dragOver"
+            readonly property bool keepHoverRevealed: PillState.keepRevealed({
+                fullscreen: monFullscreen,
+                edgeHovered: edgeHovered,
+                hovered: pill.hovered,
+                hoverLatch: pill.hoverLatch,
+                held: pill.held,
+                trayOpen: ownsTray,
+                surfaceOpen: surfaceOpen,
+                quickChoosing: pill.quickChoosing,
+                mode: pill.mode
+            })
 
             function syncPillHover() {
                 pill.hovered = hoverMode
@@ -488,7 +577,7 @@ ShellRoot {
             // A global keybind can temporarily open a disabled output, so the
             // user can reach settings and change the display selection again.
             visible: !monFullscreen && !ScreenRec.folderPickerOpen
-                && (pillEligible || surfaceOpen)
+                && (pillEligible || surfaceOpen || root.activeTray !== null)
 
             Timer {
                 id: hideRevealTimer
@@ -508,6 +597,9 @@ ShellRoot {
                 updateHoverReveal();
             }
 
+            onVisibleChanged: if (!visible && ownsTray)
+                root.dismissTrayMenu()
+
             onMonFullscreenChanged: if (monFullscreen) {
                 updateHoverReveal();
                 // Collapse without completing onboarding: a fullscreen
@@ -522,7 +614,6 @@ ShellRoot {
                     ScreenRec.quickScreenChoosing = false;
                     ScreenRec.quickMon = "";
                 }
-                pill.pinned = false;
                 overlay.pillPointerHovered = false;
                 pill.hovered = false;
                 pill.hoverLatch = false;
@@ -536,7 +627,7 @@ ShellRoot {
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.keyboardFocus: !monFullscreen && !ScreenRec.folderPickerOpen
-                && (surfaceOpen || pill.quickChoosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+                && (surfaceOpen || pill.quickChoosing || ownsTray) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             WlrLayershell.namespace: "pill"
 
             anchors { top: true; left: true; right: true; bottom: true }
@@ -584,6 +675,8 @@ ShellRoot {
                 enabled: overlay.modal
                 acceptedButtons: Qt.AllButtons
                 onPressed: (mouse) => {
+                    if (root.activeTray)
+                        return;
                     if (pill.quickChoosing) {
                         ScreenRec.quickChoosing = false;
                         ScreenRec.quickScreenChoosing = false;
@@ -594,8 +687,12 @@ ShellRoot {
                             root.close();
                         else if (mouse.y <= pillRegion.y + 40 * pill.s)
                             pill.surfaceBack();
-                    } else {
-                        pill.pinned = false;
+                    } else if (!(PillState.isInterruption(pill.mode)
+                            && mouse.x >= pillRegion.x
+                            && mouse.x <= pillRegion.x + pillRegion.width
+                            && mouse.y >= pillRegion.y
+                            && mouse.y <= pillRegion.y + pillRegion.height)) {
+                        // An explicit pin is not modal and only its toggle clears it.
                         root.peekMon = "";
                     }
                 }
@@ -604,7 +701,32 @@ ShellRoot {
             FocusScope {
                 id: focusScope
                 anchors.fill: parent
-                focus: overlay.surfaceOpen || pill.quickChoosing
+                focus: overlay.surfaceOpen || pill.quickChoosing || overlay.ownsTray
+
+                // Observe a completed outside click without taking the grab from
+                // the Pill control underneath it. A click that switches tray
+                // icons leaves the new menu open whichever handler runs first.
+                TapHandler {
+                    enabled: root.activeTray !== null
+                    acceptedButtons: Qt.AllButtons
+                    property var pressedOwner: null
+                    property int pressedRevision: -1
+                    onPressedChanged: if (pressed) {
+                        pressedOwner = root.activeTray;
+                        pressedRevision = pressedOwner ? pressedOwner.menuRevision : -1;
+                    }
+                    onTapped: (point) => {
+                        const owner = pressedOwner;
+                        const revision = pressedRevision;
+                        if (!owner || root.activeTray !== owner
+                                || (overlay.ownsTray && owner.containsMenuPoint(point.position)))
+                            return;
+                        Qt.callLater(() => {
+                            if (root.activeTray === owner && owner.menuRevision === revision)
+                                root.dismissTrayMenu();
+                        });
+                    }
+                }
 
                 HoverHandler {
                     enabled: !overlay.hoverMode
@@ -616,7 +738,9 @@ ShellRoot {
                 }
 
                 Keys.onEscapePressed: {
-                    if (pill.quickChoosing) {
+                    if (overlay.ownsTray) {
+                        root.dismissTrayMenu();
+                    } else if (pill.quickChoosing) {
                         ScreenRec.quickChoosing = false;
                         ScreenRec.quickScreenChoosing = false;
                     } else if (!pill.keybindsBack()) {
@@ -748,7 +872,12 @@ ShellRoot {
                     s: overlay.s
                     screenName: overlay.modelData.name
                     outputIdentity: overlay.outputIdentity
-                    barWindow: overlay
+                    availableWidth: overlay.modelData.width
+                    hoverMode: overlay.hoverMode
+                    trayLayer: focusScope
+                    trayOpen: overlay.ownsTray
+                    onRequestTray: (owner) => root.showTrayMenu(owner)
+                    onRequestTrayClose: if (overlay.ownsTray) root.dismissTrayMenu()
                     surface: overlay.surface
                     forcePinned: root.peekMon === overlay.modelData.name
 
@@ -763,29 +892,25 @@ ShellRoot {
                         }
                     }
 
-                    opacity: overlay.pillHidden || (overlay.hoverMode && !overlay.hoverRevealed)
-                        ? 0 : pill.swipeFade
-                    Behavior on opacity {
-                        enabled: !slot.swiping
+                    /**
+                     * One progress drives slide and fade. The distance follows the
+                     * live height, so a Pill that shrinks while leaving stays on
+                     * one smooth path.
+                     */
+                    property real revealed: overlay.pillHidden
+                        || (overlay.hoverMode && !overlay.hoverRevealed) ? 0 : 1
+                    Behavior on revealed {
                         NumberAnimation {
-                            duration: Motion.morph
-                            easing.type: Motion.easeMorph
-                            easing.bezierCurve: Motion.morphCurve
+                            duration: Motion.glide
+                            easing.type: Easing.OutCubic
                         }
                     }
+                    opacity: revealed * pill.swipeFade
                     transform: [
                         Translate { x: pill.swipeX; y: pill.swipeY },
                         Translate {
                             id: revealTranslation
-                            y: overlay.pillHidden || (overlay.hoverMode && !overlay.hoverRevealed)
-                                ? -(pill.height + overlay.topGap) : 0
-                            Behavior on y {
-                                NumberAnimation {
-                                    duration: Motion.morph
-                                    easing.type: Motion.easeMorph
-                                    easing.bezierCurve: Motion.morphCurve
-                                }
-                            }
+                            y: -(1 - pill.revealed) * (pill.height + overlay.topGap)
                         }
                     ]
 

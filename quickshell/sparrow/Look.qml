@@ -171,48 +171,86 @@ SettingsSurface {
     }
 
     component GroupLabel: Text {
-        topPadding: 16 * root.s
-        bottomPadding: 6 * root.s
         color: Theme.sectionText
         font.family: Theme.font
-        font.pixelSize: 8.5 * root.s
+        font.pixelSize: Theme.px(9.5, root.s, 9)
         font.weight: Font.Bold
         font.capitalization: Font.AllUppercase
         font.letterSpacing: 1.2 * root.s
     }
 
-    component Group: Column {
+    component Group: Rectangle {
         id: grp
         property string title: ""
+        property string summary: ""
         property bool open: false
         default property alias rows: body.data
         width: parent ? parent.width : 0
-        spacing: 0
+        implicitHeight: grpCol.implicitHeight + (Theme.studio ? 12 * root.s : 4 * root.s)
+        radius: Theme.styleGroupRadius * root.s
+        color: Theme.styleGroupBg
+        border.width: 0
 
-        Item {
-            width: parent.width
-            height: label.implicitHeight
-            GroupLabel { id: label; text: grp.title }
-            GlyphIcon {
-                anchors.right: parent.right
-                anchors.verticalCenter: label.verticalCenter
-                width: 15 * root.s
-                height: 15 * root.s
-                name: "chevron-down"
-                color: Theme.sectionText
-                stroke: 2
-                rotation: grp.open ? 0 : -90
-                Behavior on rotation { NumberAnimation { duration: Motion.fast; easing.type: Easing.OutCubic } }
+        Column {
+            id: grpCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Theme.studio ? 6 * root.s : 0
+            spacing: 0
+
+            Item {
+                width: parent.width
+                height: 26 * root.s
+
+                GroupLabel {
+                    id: label
+                    anchors.left: parent.left
+                    anchors.leftMargin: 6 * root.s
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: grp.title
+                }
+
+                StatusChip {
+                    visible: !grp.open && grp.summary.length > 0
+                    anchors.right: grpChevron.left
+                    anchors.rightMargin: 6 * root.s
+                    anchors.verticalCenter: parent.verticalCenter
+                    s: root.s
+                    text: grp.summary
+                    tone: "muted"
+                }
+
+                GlyphIcon {
+                    id: grpChevron
+                    anchors.right: parent.right
+                    anchors.rightMargin: 4 * root.s
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 14 * root.s
+                    height: 14 * root.s
+                    name: "chevron-down"
+                    color: Theme.sectionText
+                    stroke: 2
+                    rotation: grp.open ? 0 : -90
+                    Behavior on rotation { NumberAnimation { duration: Motion.fast; easing.type: Easing.OutCubic } }
+                }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: grp.open = !grp.open }
             }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: grp.open = !grp.open }
-        }
 
-        Item {
-            width: parent.width
-            height: grp.open ? body.implicitHeight : 0
-            clip: true
-            Behavior on height { NumberAnimation { duration: Motion.fast; easing.type: Easing.OutCubic } }
-            Column { id: body; width: parent.width }
+            Rectangle {
+                visible: !Theme.studio
+                width: parent.width
+                height: 1
+                color: Theme.hairSoft
+            }
+
+            Item {
+                width: parent.width
+                height: grp.open ? body.implicitHeight : 0
+                clip: true
+                Behavior on height { NumberAnimation { duration: Motion.fast; easing.type: Easing.OutCubic } }
+                Column { id: body; width: parent.width; spacing: 0 }
+            }
         }
     }
 
@@ -223,36 +261,43 @@ SettingsSurface {
         property bool collapsed: false
         default property alias control: ctrl.data
         readonly property bool focused: root.focusRowItem === field
-        readonly property bool expanded: !field.collapsed && (hover.hovered || field.focused)
-        readonly property real rowH: 30 * root.s
-        readonly property real capH: 14 * root.s
+        readonly property real rowH: (Theme.studio ? 33 : 31) * root.s
         width: parent ? parent.width : 0
-        height: field.collapsed ? 0 : rowH + (expanded && caption.length > 0 ? capH : 0)
+        height: field.collapsed ? 0 : rowH
         clip: true
         Behavior on height { NumberAnimation { duration: Motion.fast; easing.type: Easing.OutCubic } }
 
         HoverHandler { id: hover; onHoveredChanged: if (!field.collapsed) root.reportRowHover(field, hovered) }
         Rectangle {
             anchors.fill: parent
-            anchors.topMargin: 3 * root.s
-            anchors.bottomMargin: 3 * root.s
-            radius: 9 * root.s
-            color: (hover.hovered || field.focused) ? Theme.frameBg : "transparent"
+            anchors.topMargin: 2 * root.s
+            anchors.bottomMargin: 2 * root.s
+            radius: Theme.styleControlRadius * root.s
+            color: (hover.hovered || field.focused) ? Theme.styleHoverBg : "transparent"
+            border.width: field.focused ? 1.5 : 0
+            border.color: Qt.alpha(Theme.focusRing, 0.72)
             Behavior on color { ColorAnimation { duration: Motion.fast } }
         }
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.activateRow(field) }
-        Column {
+        Text {
             anchors.left: parent.left
-            anchors.leftMargin: 9 * root.s
+            anchors.leftMargin: 8 * root.s
+            anchors.right: ctrl.left
+            anchors.rightMargin: 8 * root.s
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 2 * root.s
-            Text { text: field.label; color: Theme.cream; font.family: Theme.font; font.pixelSize: 12.5 * root.s; font.weight: Font.Medium }
-            Text { visible: field.expanded && field.caption.length > 0; text: field.caption; color: Theme.mutedText; font.family: Theme.font; font.pixelSize: 9 * root.s; font.weight: Font.Medium }
+            elide: Text.ElideRight
+            maximumLineCount: 1
+            text: field.label
+            textFormat: Text.PlainText
+            color: Theme.primaryText
+            font.family: Theme.font
+            font.pixelSize: Theme.px(11.5, root.s, 10.5)
+            font.weight: Font.Medium
         }
         Item {
             id: ctrl
             anchors.right: parent.right
-            anchors.rightMargin: 9 * root.s
+            anchors.rightMargin: 6 * root.s
             anchors.verticalCenter: parent.verticalCenter
             width: childrenRect.width
             height: childrenRect.height
@@ -269,14 +314,14 @@ SettingsSurface {
         height: root.height + root.mBottom * root.s
         clip: true
 
-        SettingsHeader { s: root.s; title: "LOOK"; showBack: true }
+        SettingsHeader { s: root.s; title: "LOOK"; showBack: true; showDivider: true }
+
+        Item { width: 1; height: 10 * root.s }
 
         Column {
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: 12 * root.s
-            anchors.rightMargin: 12 * root.s
-            spacing: 0
+            spacing: 8 * root.s
 
             Group { id: windowGroup; title: "Window"; open: true
                 FieldRow { id: gapsRow; label: "Gap"
@@ -300,7 +345,10 @@ SettingsSurface {
                 }
             }
 
-            Group { id: motionGroup; title: "Animations"
+            Group {
+                id: motionGroup
+                title: "Animations"
+                summary: root.animationPreset.charAt(0).toUpperCase() + root.animationPreset.slice(1)
                 FieldRow { id: animationRow; label: "Motion"; caption: "Niri's global animation speed preset"
                     SettingsSeg { s: root.s; options: root.animationOptions; value: root.animationPreset
                         onPicked: v => { root.animationPreset = v; root.scheduleWrite(); } }

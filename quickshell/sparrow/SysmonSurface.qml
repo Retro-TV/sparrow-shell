@@ -30,6 +30,24 @@ PillSurface {
 
     onActiveChanged: Sysmon.open = active
 
+    /* Stock sizes, floored so the smallest captions stay legible at 85%. */
+    readonly property real metaSize: Theme.px(9.5, root.s, 9)
+    readonly property real headerSize: Theme.px(10, root.s, 9.5)
+    readonly property real statValueSize: Theme.px(13, root.s, 11)
+
+    function canvasColor(c) {
+        return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + ","
+            + Math.round(c.b * 255) + "," + c.a.toFixed(3) + ")";
+    }
+
+    function metricValueText(key) {
+        if (key === "disk")
+            return Sysmon.diskPct + "%";
+        if (key === "swap")
+            return Sysmon.swapUsedGb.toFixed(1);
+        return Sysmon.vramTotalGb > 0 ? Sysmon.vramUsedGb.toFixed(1) + " / " + Sysmon.vramTotalGb.toFixed(0) : "—";
+    }
+
     /** Keep the soul ember anchored to the SYSTEM header, independent of GPU
      * presence, and map it into surface-local space for the host. */
     readonly property point soulPoint: {
@@ -76,14 +94,14 @@ PillSurface {
                 var full = 270 * Math.PI / 180;
                 ctx.lineCap = "round";
                 ctx.lineWidth = lw;
-                ctx.strokeStyle = Qt.rgba(0.94, 0.88, 0.84, 0.13);
+                ctx.strokeStyle = root.canvasColor(Theme.threadBg);
                 ctx.beginPath();
                 ctx.arc(cx, cy, r, start, start + full, false);
                 ctx.stroke();
                 var v = Math.max(0, Math.min(100, dial.display));
                 if (v > 0.5) {
-                    var diag = r * 0.7071;
-                    var grad = ctx.createLinearGradient(cx - diag, cy + diag, cx + diag, cy - diag);
+                    const diag = r * 0.7071;
+                    const grad = ctx.createLinearGradient(cx - diag, cy + diag, cx + diag, cy - diag);
                     grad.addColorStop(0, Theme.vermBurn);
                     grad.addColorStop(0.35, Theme.vermBurn);
                     grad.addColorStop(1, Theme.vermLit);
@@ -140,7 +158,7 @@ PillSurface {
                 text: dial.label
                 color: Theme.sectionText
                 font.family: Theme.font
-                font.pixelSize: 8.5 * root.s
+                font.pixelSize: Theme.px(8.5, root.s, 9)
                 font.weight: Font.Bold
                 font.capitalization: Font.AllUppercase
                 font.letterSpacing: 1 * root.s
@@ -179,7 +197,7 @@ PillSurface {
                     text: "SYSTEM"
                     color: Theme.subtle
                     font.family: Theme.font
-                    font.pixelSize: 10 * root.s
+                    font.pixelSize: root.headerSize
                     font.weight: Font.DemiBold
                     font.capitalization: Font.AllUppercase
                     font.letterSpacing: 1.8 * root.s
@@ -192,7 +210,7 @@ PillSurface {
                 text: Sysmon.uptime
                 color: Theme.dim
                 font.family: Theme.font
-                font.pixelSize: 9.5 * root.s
+                font.pixelSize: root.metaSize
                 font.weight: Font.Bold
                 font.capitalization: Font.AllUppercase
                 font.letterSpacing: 1.1 * root.s
@@ -219,14 +237,14 @@ PillSurface {
                         ? index * (parent.width - width) / (root.dialKeys.length - 1)
                         : (parent.width - width) / 2
 
-                    arc: val
-                    big: key === "mem" ? Sysmon.memUsedGb.toFixed(1) : "" + val
-                    unit: key === "mem" ? "" : "%"
+                    arc: Math.max(0, val)
+                    big: key === "mem" ? (Sysmon.memTotalGb > 0 ? Sysmon.memUsedGb.toFixed(1) : "—") : (val >= 0 ? "" + val : "—")
+                    unit: key === "mem" || val < 0 ? "" : "%"
                     shrink: key !== "mem" && val >= 100
                     label: key
-                    sub: key === "cpu" ? (Sysmon.cpuTemp >= 0 ? Sysmon.cpuTemp + "°" : "")
-                        : key === "gpu" ? (Sysmon.gpuTemp >= 0 ? Sysmon.gpuTemp + "°" : "")
-                        : "/ " + Sysmon.memTotalGb.toFixed(0) + " GB"
+                    sub: key === "cpu" ? (Sysmon.cpuTemp >= 0 ? Sysmon.cpuTemp + "°C" : "—")
+                        : key === "gpu" ? (Sysmon.gpuTemp >= 0 ? Sysmon.gpuTemp + "°C" : "—")
+                        : (Sysmon.memTotalGb > 0 ? "/ " + Sysmon.memTotalGb.toFixed(0) + " GB" : "—")
                 }
             }
         }
@@ -276,12 +294,12 @@ PillSurface {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: cell.key === "net" ? "Net · MB/s"
-                                : cell.key === "disk" ? "Disk · %"
+                                : cell.key === "disk" ? "Disk (/)"
                                 : cell.key === "swap" ? "Swap · GB"
                                 : "VRAM · GB"
-                            color: Theme.faint
+                            color: Theme.mutedText
                             font.family: Theme.font
-                            font.pixelSize: 8 * root.s
+                            font.pixelSize: Theme.px(8, root.s, 9)
                             font.weight: Font.Bold
                             font.capitalization: Font.AllUppercase
                             font.letterSpacing: 0.9 * root.s
@@ -296,7 +314,7 @@ PillSurface {
                                 text: "↓" + Sysmon.netDown.toFixed(1)
                                 color: Theme.cream
                                 font.family: Theme.font
-                                font.pixelSize: 13 * root.s
+                                font.pixelSize: root.statValueSize
                                 font.weight: Font.ExtraBold
                                 font.features: { "tnum": 1 }
                             }
@@ -304,7 +322,7 @@ PillSurface {
                                 text: "↑" + Sysmon.netUp.toFixed(1)
                                 color: Theme.vermLit
                                 font.family: Theme.font
-                                font.pixelSize: 13 * root.s
+                                font.pixelSize: root.statValueSize
                                 font.weight: Font.ExtraBold
                                 font.features: { "tnum": 1 }
                             }
@@ -313,12 +331,10 @@ PillSurface {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             visible: cell.key !== "net"
-                            text: cell.key === "disk" ? "" + Sysmon.diskPct
-                                : cell.key === "swap" ? Sysmon.swapUsedGb.toFixed(1)
-                                : Sysmon.vramUsedGb.toFixed(1) + " / " + Sysmon.vramTotalGb.toFixed(0)
+                            text: cell.key === "net" ? "" : root.metricValueText(cell.key)
                             color: Theme.cream
                             font.family: Theme.font
-                            font.pixelSize: 13 * root.s
+                            font.pixelSize: root.statValueSize
                             font.weight: Font.ExtraBold
                             font.features: { "tnum": 1 }
                         }

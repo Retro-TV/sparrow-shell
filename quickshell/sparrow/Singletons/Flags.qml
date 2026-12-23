@@ -55,7 +55,12 @@ Singleton {
         onboardingFile.writeAdapter();
     }
 
+    function normalizeShellStyle(value) {
+        return String(value || "").trim().toLowerCase() === "studio" ? "studio" : "classic";
+    }
+
     property alias dnd: adapter.dnd
+    property alias shellStyle: adapter.shellStyle
     property alias keepAwake: adapter.keepAwake
     property alias time12h: adapter.time12h
     property alias clockSeconds: adapter.clockSeconds
@@ -76,10 +81,13 @@ Singleton {
     property alias wallhavenTopRange: adapter.wallhavenTopRange
     property alias randomScope: adapter.randomScope
     property alias uiScale: adapter.uiScale
+    property alias pillModules: adapter.pillModules
     property alias pillByOutput: adapter.pillByOutput
     property alias pillDisplayMode: adapter.pillDisplayMode
     property alias pillRevealMode: adapter.pillRevealMode
     property alias reduceMotion: adapter.reduceMotion
+    property alias clipboardHistory: adapter.clipboardHistory
+    property alias paseoEnabled: adapter.paseoEnabled
     property alias uiFont: adapter.uiFont
     property alias pillGap: adapter.pillGap
     property alias topGap: adapter.topGap
@@ -115,6 +123,9 @@ Singleton {
 
         onFileChanged: reload()
         onLoaded: {
+            var normalizedStyle = root.normalizeShellStyle(adapter.shellStyle);
+            if (adapter.shellStyle !== normalizedStyle)
+                adapter.shellStyle = normalizedStyle;
             root.flagsStateReady = true;
             root.flagsFileExisted = true;
             root.initializeOnboardingState();
@@ -134,6 +145,13 @@ Singleton {
         JsonAdapter {
             id: adapter
             property bool dnd: false
+            /** Shell visual style: "classic" (flat hairlines) or "studio" (borderless tonal wells). */
+            property string shellStyle: "classic"
+            onShellStyleChanged: {
+                var normalized = root.normalizeShellStyle(shellStyle);
+                if (shellStyle !== normalized)
+                    shellStyle = normalized;
+            }
             property bool keepAwake: false
             property bool time12h: false
             property bool clockSeconds: false
@@ -165,8 +183,13 @@ Singleton {
             /** "always" keeps eligible Pills visible; "hover" reveals them from the top edge. */
             property string pillRevealMode: "always"
             /** Optional per-output visibility, UI scale, and Pill gap overrides, keyed by Niri output identity. */
+            property var pillModules: ({})
             property var pillByOutput: ({})
             property bool reduceMotion: false
+            /** Opt-in, memory-only text history. The launcher warns before turning it on. */
+            property bool clipboardHistory: false
+            /** Opt-in, counts-only Paseo agent badge. */
+            property bool paseoEnabled: false
             property string uiFont: ""
             /** Offset from Niri's normal layout gap between Pill and tiled windows. */
             property real pillGap: 0.0

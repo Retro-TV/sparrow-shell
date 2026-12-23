@@ -8,11 +8,14 @@ import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Bluetooth
 import "Singletons"
+import "lib/pill-state.js" as State
+import "lib/pill-modules.js" as Modules
+import "lib/pill-motion.js" as Choreo
 
 /**
- * The pill body. One element carries every state. Width/height driven by `state`
- * (rest, hover/pinned, mixer, calendar) with a no-overshoot easing so surfaces
- * grow out of the pill in place. Surfaces are stacked absolutely and cross-fade.
+ * The pill body. One element carries every state. `mode` says what the Pill should
+ * be; `face` is the content on screen right now. lib/pill-motion.js moves one to
+ * the other: the old face fades, the capsule springs, the new face appears.
  *
  * Hover comes from a passive HoverHandler, pin from a passive TapHandler, so
  * neither swallows pointer events from the surfaces stacked above: workspace
@@ -25,7 +28,48 @@ Item {
     property real s: 1
     property string screenName: ""
     property string outputIdentity: ""
-    property var barWindow
+    property bool hoverMode: false
+    property real availableWidth: Infinity
+
+    readonly property var outputModules: Flags.pillOutputValue(outputIdentity, "modules", null)
+    readonly property var expandedModules: Modules.resolve(Flags.pillModules, outputModules, "expanded")
+    readonly property var restModules: Modules.resolve(Flags.pillModules, outputModules, "rest")
+    readonly property var expandedActivity: faceActivity(Activity.peek, expandedModules)
+    readonly property var restActivity: faceActivity(Activity.ambient, restModules)
+    readonly property bool wifiShown: expandedModules.wifi && wifiDev !== null
+    readonly property bool bluetoothShown: expandedModules.bluetooth && btAdapter !== null
+    readonly property bool peripheralWarning: Battery.present && Peripherals.lowestPct >= 0
+        && Peripherals.lowestPct <= Peripherals.lowAt
+    readonly property bool batteryShown: batteryIcon.shown && (expandedModules.battery || batteryIcon.low)
+
+    function faceActivity(items, modules) {
+        const list = items.filter(item => !(item.id === "paseo-status" && !modules.paseo)
+            && !(item.id === "dnd" && modules.dnd) && !(item.id === "awake" && modules.awake));
+        if (modules.inbox === false && Notifs.unread > 0 && Notifs.missedCount === 0)
+            list.push({ id: "unread", glyph: "inbox", label: "", tone: "accent",
+                priority: 60, action: "inbox.open", title: "Unread notifications", hint: "Open inbox" });
+        if (modules.dnd)
+            list.push(pinnedActivity("dnd", "Do Not Disturb", Flags.dnd, "dnd.toggle", 40));
+        if (modules.awake)
+            list.push(pinnedActivity("awake", "Keep Awake", Flags.keepAwake, "keepAwake.toggle", 30));
+        return modules.dnd || modules.awake || modules.inbox === false
+            ? list.sort((a, b) => b.priority - a.priority) : list;
+    }
+
+    function pinnedActivity(id, label, on, action, priority) {
+        return { id: id, glyph: id, label: "", tone: on ? "active" : "muted",
+            dim: !on, priority: priority, action: action, title: label + (on ? " is on" : " is off"),
+            hint: on ? "Turn off" : "Turn on" };
+    }
+
+    function fitRow(width, padding) {
+        return width > 0 ? Math.min(1, Math.max(1, availableWidth - padding - 12 * s) / width) : 1;
+    }
+    property Item trayLayer
+    property bool trayOpen: false
+    readonly property alias tray: systemTray
+    signal requestTray(var owner)
+    signal requestTrayClose()
     property string surface: ""
 
     /**
@@ -38,10 +82,17 @@ Item {
     property real swipeY: 0
     property real swipeFade: 1
     Behavior on swipeFade {
-        enabled: !toastLoader.active
+        enabled: !pill.toastActive
         NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard }
     }
-    onToastActiveChanged: if (!toastActive) { swipeX = 0; swipeY = 0; swipeFade = 1; }
+    onToastActiveChanged: if (!toastActive) {
+        // A flung card already left; do not fade it out again from the centre.
+        if (swipeX !== 0 || swipeY !== 0) {
+            lastToast = null;
+            dropFace();
+        }
+        swipeX = 0; swipeY = 0; swipeFade = 1;
+    }
 
     property bool hovered: false
     property bool pinned: false
@@ -104,10 +155,27 @@ Item {
             pill.onboardingReady(pill.screenName);
         }
     }
-    readonly property bool expanded: surfaceOpen || held || hoverLatch
+    readonly property bool expanded: surfaceOpen || held || hoverLatch || trayOpen
 
-    readonly property bool toastActive: Notifs.popups.length > 0
+    readonly property var toastNotif: Notifs.popupFor(screenName)
+    readonly property bool toastActive: toastNotif !== null
+    onToastNotifChanged: {
+        if (toastNotif)
+            lastToast = { id: toastNotif.id, appName: toastNotif.appName, summary: toastNotif.summary,
+                body: toastNotif.body, image: toastNotif.image, appIcon: toastNotif.appIcon,
+                desktopEntry: toastNotif.desktopEntry, urgency: toastNotif.urgency, actions: [] };
+        markToastShown();
+    }
+    /** Keeps a closed toast readable for its short fade-out. Cleared at once. */
+    property var lastToast: null
+
+    /** A toast counts as presented only once its face is really the one up. */
+    function markToastShown() {
+        if (mode === "toast")
+            Notifs.markPresented(toastNotif);
+    }
     readonly property bool osdActive: osd.flashing
+    readonly property bool cardActive: screenName.length > 0 && CardHost.output === screenName
 
     /**
      * Quick-record overlays belong only to the focused monitor the keybind
@@ -123,9 +191,8 @@ Item {
     readonly property real restW: 160 * s
     readonly property real restH: 38 * s
     readonly property real hoverPad: 20 * s
-    readonly property real hoverW: hoverRow.implicitWidth + 2 * hoverPad
+    readonly property real hoverW: hoverRow.implicitWidth * hoverRow.scale + 2 * hoverPad
     readonly property real hoverH: 58 * s
-    readonly property real mixerH: 214 * s
     readonly property real launcherW: 360 * s
     readonly property real launcherH: 332 * s
     readonly property real wallpaperW: 720 * s
@@ -141,6 +208,15 @@ Item {
     readonly property real keybindsW: 430 * s
     readonly property real recorderW: 384 * s
     readonly property real sysmonW: 392 * s
+    readonly property real diagnosticsW: 392 * s
+    readonly property real agentsW: 320 * s
+    /** Outer size per card kind; captures and recaps are as tall as their content. */
+    readonly property size cardSize: {
+        if (CardHost.shownKind === "storage")
+            return Qt.size(340 * s, 84 * s);
+        return Qt.size((CardHost.shownKind === "recap" ? 280 : 356) * s,
+            (cardFace.item ? cardFace.item.implicitHeight : 60 * s) + 24 * s);
+    }
     readonly property real appearanceW: 392 * s
     readonly property real displayW: 392 * s
     readonly property real inputW: 392 * s
@@ -188,7 +264,11 @@ Item {
         wallpaper: { size: () => { surfaceItem(ldWall); return Qt.size(wallpaperW, wallpaperH); }, ame: () => null },
         power:     { size: () => { surfaceItem(ldPower); return Qt.size(powerW, powerH); }, ame: () => surfaceItem(ldPower) },
         media:     { size: () => { surfaceItem(ldMedia); return Qt.size(mediaW, mediaH); }, ame: () => surfaceItem(ldMedia) },
-        mixer:     { size: () => Qt.size(93 * Math.max(4, surfaceItem(ldMixer).faderCount) * s, mixerH), ame: () => surfaceItem(ldMixer) },
+        mixer:     { size: () => {
+            const mixer = surfaceItem(ldMixer);
+            return Qt.size((Theme.studio ? 480 : 93 * Math.max(4, mixer.faderCount)) * s,
+                mixer.preferredPanelHeight);
+        }, ame: () => surfaceItem(ldMixer) },
         link:      { size: () => { const it = surfaceItem(ldLink); return Qt.size(it.desiredW, it.implicitHeight + 26 * s); }, ame: () => surfaceItem(ldLink) },
         wifi:      { size: () => Qt.size(wifiW, surfaceItem(ldWifi).implicitHeight + 26 * s), ame: () => surfaceItem(ldWifi) },
         bt:        { size: () => Qt.size(btW, surfaceItem(ldBt).implicitHeight + 26 * s), ame: () => surfaceItem(ldBt) },
@@ -197,6 +277,9 @@ Item {
         keybinds:  { size: () => Qt.size(keybindsW, surfaceItem(ldKeybinds).implicitHeight + 29 * s), ame: () => surfaceItem(ldKeybinds) },
         recorder:  { size: () => Qt.size(recorderW, surfaceItem(ldRecorder).implicitHeight + 33 * s), ame: () => surfaceItem(ldRecorder) },
         sysmon:    { size: () => Qt.size(sysmonW, surfaceItem(ldSysmon).implicitHeight + 33 * s), ame: () => surfaceItem(ldSysmon) },
+        cast:      { size: () => { const it = surfaceItem(ldCast); return Qt.size(it.implicitWidth, it.implicitHeight); }, ame: () => surfaceItem(ldCast) },
+        diagnostics: { size: () => Qt.size(diagnosticsW, surfaceItem(ldDiagnostics).implicitHeight + 28 * s), ame: () => surfaceItem(ldDiagnostics) },
+        agents:    { size: () => Qt.size(agentsW, surfaceItem(ldAgents).implicitHeight + 28 * s), ame: () => surfaceItem(ldAgents) },
         appearance: { size: () => Qt.size(appearanceW, surfaceItem(ldAppearance).implicitHeight + 29 * s), ame: () => surfaceItem(ldAppearance) },
         pillsettings: { size: () => Qt.size(displayW, surfaceItem(ldPillSettings).implicitHeight + 29 * s), ame: () => surfaceItem(ldPillSettings) },
         display:    { size: () => Qt.size(displayW, surfaceItem(ldDisplay).implicitHeight + 29 * s), ame: () => surfaceItem(ldDisplay) },
@@ -208,13 +291,19 @@ Item {
         "getting-started": { size: () => Qt.size(gettingStartedW, surfaceItem(ldGettingStarted).implicitHeight + 29 * s), ame: () => surfaceItem(ldGettingStarted) }
     })
 
-    readonly property string mode: dragActive ? "dragOver"
-        : (surfaceOpen && surfaces[surface] !== undefined ? surface
-        : (quickChoosing ? "quickChoose"
-        : (quickCounting ? "quickCount"
-        : (osdActive && !held ? "osd"
-        : (toastActive && !held ? "toast"
-        : (expanded ? "hover" : "rest"))))))
+    readonly property string mode: State.resolveMode({
+        dragActive: dragActive,
+        surface: surfaceOpen && surfaces[surface] !== undefined ? surface : "",
+        quickChoosing: quickChoosing,
+        quickCounting: quickCounting,
+        osdActive: osdActive,
+        toastActive: toastActive,
+        trayOpen: trayOpen,
+        cardActive: cardActive,
+        held: held,
+        hoverLatch: hoverLatch,
+        hoverMode: hoverMode
+    })
 
     /** Wallpaper file-drop state, live only while an image hovers the resting pill. */
     property bool dragActive: false
@@ -223,6 +312,12 @@ Item {
 
     signal requestSurface(string name)
     signal requestClose()
+
+    function performActivity(item) {
+        const target = Activity.perform(item);
+        if (target.length > 0)
+            requestSurface(target);
+    }
 
     /**
      * Forward an arrow-key nudge to the open mixer's targeted fader. Returns true
@@ -364,6 +459,10 @@ Item {
      * pill. Empty space in the body never triggers this.
      */
     function surfaceBack() {
+        if (pill.pillsettingsOpen && ldPillSettings.item && ldPillSettings.item.controlsOpen) {
+            ldPillSettings.item.showControls(false);
+            return;
+        }
         if (pill.keybindsOpen) {
             if (ldKeybinds.item && ldKeybinds.item.formOpen)
                 ldKeybinds.item.closeForm();
@@ -375,7 +474,7 @@ Item {
             pill.requestSurface("appearance");
             return;
         }
-        if (pill.appearanceOpen || pill.displayOpen || pill.pillsettingsOpen
+        if (pill.surface === "diagnostics" || pill.appearanceOpen || pill.displayOpen || pill.pillsettingsOpen
                 || pill.inputOpen || pill.lookOpen || pill.idlelockOpen || pill.apiKeysOpen) {
             pill.requestSurface("settings");
             return;
@@ -454,7 +553,6 @@ Item {
     }
 
     onSurfaceOpenChanged: if (surfaceOpen) {
-        pinned = false;
         if (quickHere && ScreenRec.quickChoosing) {
             ScreenRec.quickChoosing = false;
             ScreenRec.quickScreenChoosing = false;
@@ -477,7 +575,7 @@ Item {
         precision: Flags.clockSeconds ? SystemClock.Seconds : SystemClock.Minutes
     }
 
-    property real morphRadius: (mode === "rest" || mode === "hover") ? restCorner : openCorner
+    readonly property real goalR: (mode === "rest" || mode === "hover") ? restCorner : openCorner
 
     /**
      * Target geometry for the non-surface morph modes. Surface sizes come from
@@ -487,7 +585,8 @@ Item {
      */
     readonly property var modeSize: ({
         osd:   () => Qt.size(osd.desiredW, osd.desiredH),
-        toast: () => Qt.size(toastW, toastLoader.item ? toastLoader.item.implicitHeight + 24 * s : restH),
+        toast: () => Qt.size(toastW, toastFace.item ? toastFace.item.implicitHeight + 24 * s : restH),
+        card:  () => cardSize,
         hover: () => Qt.size(hoverW, hoverH),
         quickChoose: () => Qt.size(quickChooseW, quickChooseH),
         quickCount:  () => Qt.size(quickCountW, quickCountH),
@@ -499,69 +598,117 @@ Item {
         if (sf)
             return sf.size();
         const f = modeSize[mode];
-        return f ? f() : Qt.size(Math.max(restW, restRow.implicitWidth + 36 * s), restH);
+        return f ? f() : Qt.size(Math.max(restW, restRow.implicitWidth * restRow.scale + 36 * s), restH);
     }
     readonly property real targetW: targetSize.width
     readonly property real targetH: targetSize.height
 
-    width: targetW
-    height: targetH
+    readonly property real goalW: Choreo.evenUp(targetW)
+    readonly property real goalH: Math.ceil(targetH - 0.001)
 
     /**
-     * How settled the pill is into its target geometry: 0 while the morph is far
-     * away, 1 once it arrives. Content opacities key off this, not their own
-     * timers, so a surface fades in as the pill reaches full size, never over a
-     * half-grown pill.
+     * Live choreography state, replaced as a whole once per frame. `stageW/H` is
+     * the frame the shown face is laid out in: frozen while that face leaves,
+     * then the new goal.
      */
+    property var motion: Choreo.settled({ mode: "rest", w: 160, h: 38, r: 18 })
+    property bool motionReady: false
+    readonly property string face: motion.face
+    readonly property real faceOpacity: Choreo.opacity(motion.reveal)
+    readonly property real bridgeOpacity: Choreo.bridgeOpacity(motion.reveal)
+    property real stageW: 160
+    property real stageH: 38
+    readonly property bool morphing: motionClock.running || manualMotion && !Choreo.atRest(motion, motionGoal())
+    /** Tests step time themselves through advanceMotion. */
+    property bool manualMotion: false
+
+    width: 2 * Math.round(motion.w / 2)
+    height: Math.round(motion.h)
+    readonly property real morphRadius: Math.min(motion.r, height / 2)
+
+    function motionGoal() { return { mode: mode, w: goalW, h: goalH, r: goalR }; }
+
+    function syncStage() {
+        if (motion.face !== mode || (stageW === goalW && stageH === goalH))
+            return;
+        const dx = (goalW - stageW) / 2;
+        stageW = goalW;
+        stageH = goalH;
+        ame.rebase(dx);
+    }
+
+    function advanceMotion(dt) {
+        const goal = motionGoal();
+        const hop = (mode === "hover" || mode === "rest") && (lastMode === "hover" || lastMode === "rest");
+        motion = Choreo.step(motion, goal, dt, {
+            morph: (hop ? Motion.glide : Motion.morph) / 1000,
+            out: Motion.contentOut / 1000,
+            in: Motion.contentIn / 1000
+        });
+        syncStage();
+        if (Choreo.atRest(motion, goal))
+            motionClock.stop();
+    }
+
+    function wakeMotion() {
+        if (!motionReady)
+            return;
+        syncStage();
+        if (!manualMotion && !Choreo.atRest(motion, motionGoal()))
+            motionClock.start();
+    }
+
+    /** Skip the fade-out: whatever was shown is already gone from view. */
+    function dropFace() {
+        motion = Object.assign({}, motion, { reveal: 0, hold: 0 });
+        wakeMotion();
+    }
+
+    onGoalWChanged: wakeMotion()
+    onGoalHChanged: wakeMotion()
+    onGoalRChanged: wakeMotion()
+
+    Component.onCompleted: {
+        motion = Choreo.settled(motionGoal());
+        motionReady = true;
+        syncStage();
+        syncAme();
+    }
+
+    FrameAnimation {
+        id: motionClock
+        onTriggered: pill.advanceMotion(frameTime)
+    }
+
+    /** 0 while the capsule is far from its goal, 1 once it arrives. */
     readonly property real morphCloseness: {
-        const d = Math.max(Math.abs(width - targetW), Math.abs(height - targetH));
+        const d = Math.max(Math.abs(width - goalW), Math.abs(height - goalH));
         return 1 - Math.min(1, d / (110 * s));
     }
 
-    /**
-     * Gate the soul bead until the hover morph has arrived and its icons exist.
-     * Fire it earlier and the bead aims at anchors that aren't laid out yet.
-     * Latched so small width changes inside hover (workspace dot growing, tray
-     * icons appearing) don't flicker the bead off.
-     */
-    property bool hoverSoulGate: false
-    readonly property bool hoverArrived: mode === "hover" && morphCloseness > 0.55
-    onHoverArrivedChanged: if (hoverArrived) hoverSoulGate = true
-
-    /**
-     * Rest and hover sit a few dozen pixels apart, so the 420ms morph is nearly
-     * all settle tail on that hop and reads sluggish. Both endpoints in the
-     * rest/hover pair get the shorter glide; every real surface morph keeps the
-     * full duration.
-     */
+    /** Mode before the current one; rest and peek get the shorter glide. */
     property string lastMode: "rest"
-    property bool hoverHop: false
+    property string currentMode: "rest"
 
     onModeChanged: {
-        hoverHop = (mode === "hover" || mode === "rest") && (lastMode === "hover" || lastMode === "rest");
-        lastMode = mode;
+        markToastShown();
+        lastMode = currentMode;
+        currentMode = mode;
         if (mode !== "hover") {
-            hoverSoulGate = false;
             soulTarget = "";
             soulWsIndex = -1;
         }
+        wakeMotion();
+        syncAme();
+    }
+    onFaceChanged: {
+        syncAme();
+        if (face !== "toast")
+            lastToast = toastActive ? lastToast : null;
     }
 
     property string soulTarget: ""
     property int soulWsIndex: -1
-
-
-    Behavior on width { NumberAnimation { id: morphAnimW; duration: pill.hoverHop ? Motion.glide : Motion.morph; easing.type: Motion.easeMorph; easing.bezierCurve: Motion.morphCurve } }
-    Behavior on height { NumberAnimation { id: morphAnimH; duration: pill.hoverHop ? Motion.glide : Motion.morph; easing.type: Motion.easeMorph; easing.bezierCurve: Motion.morphCurve } }
-    Behavior on morphRadius { NumberAnimation { id: morphAnimR; duration: pill.hoverHop ? Motion.glide : Motion.morph; easing.type: Motion.easeMorph; easing.bezierCurve: Motion.morphCurve } }
-
-    /**
-     * True while any morph axis animates. The body's effect layer (live drop
-     * shadow) re-renders its offscreen buffer at every size step, on every
-     * monitor, so it is the top per-frame cost of a morph; dropping the shadow
-     * mid-flight and restoring it on settle keeps the morph cheap (issue #20).
-     */
-    readonly property bool morphing: morphAnimW.running || morphAnimH.running || morphAnimR.running
 
     Rectangle {
         id: bud
@@ -573,7 +720,9 @@ Item {
         x: pill.width - budR
         anchors.verticalCenter: parent.verticalCenter
         visible: opacity > 0.01
-        opacity: shown ? 1 : 0
+        property real presence: pill.hasMedia ? 1 : 0
+        Behavior on presence { NumberAnimation { duration: Motion.contentIn } }
+        opacity: pill.face === "hover" ? pill.faceOpacity * presence : 0
         border.width: 1
         border.color: Theme.border
         gradient: Gradient {
@@ -581,7 +730,6 @@ Item {
             GradientStop { position: 1.0; color: Theme.cardBot }
         }
         Behavior on budR { NumberAnimation { duration: Motion.fast; easing.type: Motion.easeStandard } }
-        Behavior on opacity { NumberAnimation { duration: Motion.standard } }
 
         Canvas {
             id: budBead
@@ -621,6 +769,18 @@ Item {
         }
     }
 
+    /**
+     * Computed in the shader, so it costs no offscreen buffer and can stay on
+     * through a morph instead of popping off and back.
+     */
+    RectangularShadow {
+        anchors.fill: body
+        radius: body.radius
+        blur: 20 * pill.s
+        offset.y: 3 * pill.s
+        color: Qt.rgba(0, 0, 0, Theme.shadowOpacity)
+    }
+
     Rectangle {
         id: body
         anchors.fill: parent
@@ -631,14 +791,6 @@ Item {
         gradient: Gradient {
             GradientStop { position: 0.0; color: Theme.cardTop }
             GradientStop { position: 1.0; color: Theme.cardBot }
-        }
-
-        layer.enabled: !pill.morphing
-        layer.effect: MultiEffect {
-            shadowEnabled: true
-            shadowColor: Qt.rgba(0, 0, 0, Theme.shadowOpacity)
-            shadowBlur: 0.7
-            shadowVerticalOffset: 3 * pill.s
         }
 
         Rectangle {
@@ -654,51 +806,42 @@ Item {
     }
 
     /**
-     * Rest anchor for Ame: the clock icon centre. The idle outline condenses
-     * into the bead here before it moves.
+     * Rest anchor for Ame: the clock icon centre, in stage coordinates. The bead
+     * condenses here before it moves.
      */
-    readonly property point wakePoint: {
-        void pill.width;
-        void pill.height;
-        return restClock.mapToItem(pill, restClock.width / 2, restClock.height / 2);
-    }
+    readonly property point wakePoint: Qt.point(
+        (stageW - restRow.implicitWidth * restRow.scale) / 2 + 7.5 * s * restRow.scale, restH / 2)
 
     /**
      * Bead target while hovered. soulTarget is a sticky key written by the hover
      * sources: the bead parks on the last focused dot or icon and glides to the
      * next, so crossing a gap between targets doesn't snap it back to the active
-     * workspace. Pill geometry is voided so the anchor follows the hover morph,
-     * the point stays live.
+     * workspace. The row width is voided so the anchor stays live as it relayouts.
      */
     readonly property point soulPoint: {
-        void pill.width;
-        void pill.height;
+        void pill.stageW;
+        void hoverRow.width;
         const drop = 12 * pill.s;
-        if (soulTarget === "wifi")
-            return wifiIcon.mapToItem(pill, wifiIcon.width / 2, wifiIcon.height + drop * 0.55);
-        if (soulTarget === "bt")
-            return btIcon.mapToItem(pill, btIcon.width / 2, btIcon.height + drop * 0.55);
-        if (soulTarget === "battery")
-            return batteryIcon.mapToItem(pill, batteryIcon.width / 2, batteryIcon.height + drop * 0.55);
-        if (soulTarget === "inbox")
-            return inboxIcon.mapToItem(pill, inboxIcon.width / 2, inboxIcon.height + drop * 0.55);
-        if (soulTarget === "mixer")
-            return mixerIcon.mapToItem(pill, mixerIcon.width / 2, mixerIcon.height + drop * 0.55);
-        if (soulTarget === "power")
-            return powerIcon.mapToItem(pill, powerIcon.width / 2, powerIcon.height + drop * 0.55);
-        if (soulTarget === "settings")
-            return settingsIcon.mapToItem(pill, settingsIcon.width / 2, settingsIcon.height + drop * 0.55);
-        if (soulTarget === "recorder")
-            return recorderIcon.mapToItem(pill, recorderIcon.width / 2, recorderIcon.height + drop * 0.55);
-        if (soulTarget === "sysmon")
-            return sysmonIcon.mapToItem(pill, sysmonIcon.width / 2, sysmonIcon.height + drop * 0.55);
+        const target = soulTarget === "wifi" ? wifiIcon : soulTarget === "bt" ? btIcon
+            : soulTarget === "battery" ? batteryIcon : soulTarget === "inbox" ? inboxIcon
+            : soulTarget === "mixer" ? mixerIcon : soulTarget === "power" ? powerIcon
+            : soulTarget === "settings" ? settingsIcon : soulTarget === "recorder" ? recorderIcon
+            : soulTarget === "sysmon" ? sysmonIcon : null;
+        if (target && target.visible) {
+            void target.x;
+            void target.parent.x;
+            void statusRow.x;
+            void hoverRow.x;
+            void hoverRow.scale;
+            return target.mapToItem(hover, target.width / 2, target.height + drop * 0.55);
+        }
         if (soulTarget === "ws" && soulWsIndex >= 0) {
             void ws.activeName;
             void ws.width;
-            const p = ws.mapToItem(pill, ws.slotCenterX(soulWsIndex), ws.height / 2);
+            const p = ws.mapToItem(hover, ws.slotCenterX(soulWsIndex), ws.height / 2);
             return Qt.point(p.x, p.y + drop);
         }
-        return ws.mapToItem(pill, ws.activeDotPoint.x, ws.activeDotPoint.y + drop);
+        return ws.mapToItem(hover, ws.activeDotPoint.x, ws.activeDotPoint.y + drop);
     }
 
     /**
@@ -710,19 +853,30 @@ Item {
     readonly property var ameSurface: (surfaceOpen && surfaces[surface] !== undefined)
         ? surfaces[surface].ame() : null
 
-    Ame {
-        id: ame
-        anchors.fill: parent
-        s: pill.s
-        heat: (pill.powerOpen && ldPower.item) ? ldPower.item.holdProgress : 0
-        wake: pill.wakePoint
-        wickDir: pill.powerOpen ? 1 : -1
-        form: pill.ameSurface ? pill.ameSurface.ameForm
-            : (pill.mode === "hover" && pill.hoverSoulGate ? "soul" : "off")
-        point: pill.ameSurface
-            ? Qt.point(pill.ameSurface.x + pill.ameSurface.amePoint.x,
-                       pill.ameSurface.y + pill.ameSurface.amePoint.y)
-            : (pill.mode === "hover" ? pill.soulPoint : pill.wakePoint)
+    readonly property string liveAmeForm: ameSurface ? ameSurface.ameForm
+        : (mode === "hover" ? "soul" : "off")
+    readonly property point liveAmePoint: ameSurface
+        ? Qt.point(ameSurface.x + ameSurface.amePoint.x, ameSurface.y + ameSurface.amePoint.y)
+        : (mode === "hover" ? soulPoint : wakePoint)
+    /** Anchors are trustworthy only once the face they belong to is appearing. */
+    readonly property bool ameReady: face === mode && faceOpacity > 0.35
+    onLiveAmeFormChanged: syncAme()
+    onLiveAmePointChanged: syncAme()
+    onAmeReadyChanged: syncAme()
+
+    /**
+     * Between two faces the flame waits where it was, then flies once the new
+     * anchor is laid out. With nowhere to go it leaves at once.
+     */
+    function syncAme() {
+        if (!motionReady)
+            return;
+        if (ameReady) {
+            ame.point = liveAmePoint;
+            ame.form = liveAmeForm;
+        } else if (mode !== "hover" && !ameSurface) {
+            ame.form = "off";
+        }
     }
 
     /**
@@ -759,7 +913,7 @@ Item {
     }
 
     TapHandler {
-        enabled: pill.mode === "rest" || pill.mode === "hover"
+        enabled: !pill.trayOpen && (pill.mode === "rest" || pill.mode === "hover")
         gesturePolicy: TapHandler.WithinBounds
         onTapped: pill.pinned = !pill.pinned
     }
@@ -856,7 +1010,7 @@ Item {
      */
     DropArea {
         anchors.fill: parent
-        enabled: !pill.surfaceOpen && pill.dragStage !== "applying"
+        enabled: !pill.surfaceOpen && !pill.trayOpen && pill.dragStage !== "applying"
             && pill.dragStage !== "done" && pill.dragStage !== "partial"
         keys: ["text/uri-list"]
         onEntered: (drag) => {
@@ -890,18 +1044,55 @@ Item {
         }
     }
 
-    /** Wallpaper-drop face: corner brackets frame the image and its apply status. */
+    /**
+     * Everything that belongs inside the capsule. It clips only in motion: at
+     * rest, tooltips may hang below the edge. The media bud, the shadow and the
+     * swipe mask in shell.qml stay outside.
+     */
     Item {
-        id: dragOverView
+        id: contentClip
         anchors.fill: parent
-        anchors.margins: 11 * pill.s
-        enabled: pill.mode === "dragOver"
-        opacity: pill.mode === "dragOver" ? Math.pow(pill.morphCloseness, 1.2) : 0
-        visible: opacity > 0.01
+        clip: pill.morphing
 
-        Behavior on opacity { NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard } }
+    Ame {
+        id: ame
+        x: (pill.width - width) / 2
+        width: pill.stageW
+        height: pill.stageH
+        s: pill.s
+        form: "off"
+        heat: (pill.powerOpen && ldPower.item) ? ldPower.item.holdProgress : 0
+        wake: pill.wakePoint
+        wickDir: pill.powerOpen ? 1 : -1
+    }
 
-        readonly property color accent: (pill.dragStage === "bad" || pill.dragStage === "fail" || pill.dragStage === "partial") ? "#e0533f" : Theme.vermLit
+    // A compact, top-anchored clock carries the handoff while full-size faces
+    // are too faint or the incoming layout is still waiting for room.
+    Text {
+        anchors.top: parent.top
+        anchors.topMargin: 7 * pill.s
+        anchors.horizontalCenter: parent.horizontalCenter
+        z: 1
+        opacity: pill.bridgeOpacity
+        visible: opacity > 0
+        text: clock.hhmm
+        color: Theme.secondaryText
+        font.family: Theme.font
+        font.pixelSize: Theme.px(12, pill.s, 10)
+        font.weight: Font.DemiBold
+        font.features: { "tnum": 1 }
+        Accessible.ignored: true
+    }
+
+    /** Wallpaper-drop face: corner brackets frame the image and its apply status. */
+    PillFace {
+        id: dragOverView
+        host: pill
+        face: "dragOver"
+        insetX: 11 * pill.s
+        insetY: 11 * pill.s
+
+        readonly property color accent: (pill.dragStage === "bad" || pill.dragStage === "fail" || pill.dragStage === "partial") ? Theme.danger : Theme.vermLit
         readonly property real brLen: 15 * pill.s
         readonly property real brThick: 2 * pill.s
 
@@ -997,19 +1188,20 @@ Item {
         }
     }
 
-    Item {
+    PillFace {
         id: rest
-        anchors.fill: parent
-        opacity: (pill.expanded || pill.dragActive || pill.mode === "toast" || pill.mode === "osd" || pill.mode === "quickChoose" || pill.mode === "quickCount") ? 0 : Math.pow(pill.morphCloseness, 1.5)
-        visible: opacity > 0.01
-        Behavior on opacity { NumberAnimation { duration: pill.mode === "rest" ? Motion.fast : Math.round(260 * Motion.mult) } }
+        host: pill
+        face: "rest"
 
         Row {
             id: restRow
+            objectName: "pillRestRow"
             anchors.centerIn: parent
             spacing: 9 * pill.s
+            scale: pill.fitRow(implicitWidth, 36 * pill.s)
             Item {
                 id: restClock
+                objectName: "pillRestClock"
                 anchors.verticalCenter: parent.verticalCenter
                 width: 15 * pill.s
                 height: 18 * pill.s
@@ -1041,6 +1233,7 @@ Item {
                 }
             }
             Text {
+                objectName: "pillRestTime"
                 anchors.verticalCenter: parent.verticalCenter
                 text: clock.hhmm
                 color: Theme.cream
@@ -1049,20 +1242,61 @@ Item {
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
             }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: pill.restModules.weather && Weather.ready
+                text: Weather.tempNow + "°"
+                color: Theme.secondaryText
+                font.family: Theme.font
+                font.pixelSize: 12.5 * pill.s
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: pill.requestSurface("calendar")
+                }
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: (batteryIcon.shown && (pill.restModules.battery || batteryIcon.low))
+                    || pill.peripheralWarning
+                text: (pill.peripheralWarning ? Math.min(Peripherals.lowestPct, Battery.pct)
+                    : batteryIcon.peripheral ? Peripherals.pct(batteryIcon.peripheral) : Battery.pct) + "%"
+                color: batteryIcon.low || pill.peripheralWarning ? Theme.danger : Theme.secondaryText
+                font.family: Theme.font
+                font.pixelSize: 13 * pill.s
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: pill.requestSurface("battery")
+                }
+            }
+            Repeater {
+                model: pill.restActivity
+                ActivityChip {
+                    required property var modelData
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    item: modelData
+                    s: pill.s
+                    interactive: pill.mode === "rest"
+                    onActivated: pill.performActivity(modelData)
+                }
+            }
         }
     }
 
-    Item {
+    PillFace {
         id: hover
-        anchors.fill: parent
-        opacity: pill.mode === "hover" ? Math.pow(pill.morphCloseness, 1.2) : 0
+        host: pill
+        face: "hover"
+        // The row must keep its implicit width: it is the peek's morph target.
         visible: true
-        Behavior on opacity { NumberAnimation { duration: pill.mode === "hover" ? Motion.fast : 40 } }
 
-        readonly property bool live: pill.mode === "hover"
+        readonly property bool live: pill.mode === "hover" && pill.face === "hover"
 
         Row {
             id: hoverRow
+            objectName: "pillExpandedRow"
+            scale: pill.fitRow(implicitWidth, 2 * pill.hoverPad)
             anchors.centerIn: parent
             spacing: 20 * pill.s
 
@@ -1108,7 +1342,7 @@ Item {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: clock.date
-                        color: Theme.dim
+                        color: Theme.isLight ? Theme.secondaryText : Theme.dim
                         font.family: Theme.font
                         font.pixelSize: 8.5 * pill.s
                         font.weight: Font.Medium
@@ -1142,7 +1376,7 @@ Item {
                 Row {
                     id: weatherGlance
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: Weather.ready
+                    visible: pill.expandedModules.weather && Weather.ready
                     spacing: 5 * pill.s
 
                     HoverHandler {
@@ -1166,7 +1400,7 @@ Item {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: Weather.tempNow + "°"
-                        color: Theme.subtle
+                        color: Theme.secondaryText
                         font.family: Theme.font
                         font.pixelSize: 12.5 * pill.s
                         font.weight: Font.Medium
@@ -1175,77 +1409,47 @@ Item {
                 }
 
                 Tray {
+                    id: systemTray
                     anchors.verticalCenter: parent.verticalCenter
                     s: pill.s
-                    barWindow: pill.barWindow
-                    enabled: hover.live
+                    popupLayer: pill.trayLayer
+                    pillBody: pill
+                    menuOpen: pill.trayOpen
+                    allowed: pill.expandedModules.tray
+                    enabled: hover.live && allowed
+                    onRequestMenu: pill.requestTray(systemTray)
+                    onDismissMenu: pill.requestTrayClose()
                 }
 
-                Item {
-                    id: dndIcon
+                Row {
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: Flags.dnd
-                    width: 16 * pill.s
-                    height: 16 * pill.s
+                    visible: pill.expandedActivity.length > 0
+                    // Each chip's hit area reaches 4px out; 8px keeps them apart.
+                    spacing: 8 * pill.s
 
-                    Shape {
-                        id: dndShape
-
-                        width: 16
-                        height: 16
-                        scale: pill.s
-                        transformOrigin: Item.TopLeft
-                        x: dndShape.boundingRect.width > 0
-                           ? dndIcon.width / 2 - (dndShape.boundingRect.x + dndShape.boundingRect.width / 2) * pill.s
-                           : (dndIcon.width - 16 * pill.s) / 2
-                        y: dndShape.boundingRect.height > 0
-                           ? dndIcon.height / 2 - (dndShape.boundingRect.y + dndShape.boundingRect.height / 2) * pill.s
-                           : (dndIcon.height - 16 * pill.s) / 2
-                        preferredRendererType: Shape.CurveRenderer
-
-                        ShapePath {
-                            strokeColor: Theme.vermLit
-                            strokeWidth: 1.5
-                            fillColor: "transparent"
-                            capStyle: ShapePath.RoundCap
-                            joinStyle: ShapePath.RoundJoin
-                            startX: 5.2; startY: 12.2
-                            PathLine { x: 12.2; y: 12.2 }
-                            PathLine { x: 12.2; y: 7.2 }
-                            PathCubic {
-                                control1X: 12.2; control1Y: 5.4
-                                control2X: 11.2; control2Y: 4.0
-                                x: 9.5; y: 3.5
-                            }
-                        }
-                        ShapePath {
-                            strokeColor: Theme.vermLit
-                            strokeWidth: 1.5
-                            fillColor: "transparent"
-                            capStyle: ShapePath.RoundCap
-                            startX: 6.8; startY: 13.6
-                            PathLine { x: 9.2; y: 13.6 }
-                        }
-                        ShapePath {
-                            strokeColor: Theme.vermLit
-                            strokeWidth: 1.6
-                            fillColor: "transparent"
-                            capStyle: ShapePath.RoundCap
-                            startX: 3.2; startY: 2.8
-                            PathLine { x: 13.0; y: 13.4 }
+                    Repeater {
+                        model: pill.expandedActivity
+                        ActivityChip {
+                            required property var modelData
+                            anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                            item: modelData
+                            s: pill.s
+                            interactive: hover.live
+                            onActivated: pill.performActivity(modelData)
                         }
                     }
                 }
 
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: pill.wifiDev !== null || pill.btAdapter !== null || Battery.present
+                    visible: pill.wifiShown || pill.bluetoothShown || pill.peripheralWarning || pill.batteryShown
                     spacing: 12 * pill.s
 
                     Item {
                         id: wifiIcon
+                        onVisibleChanged: if (!visible && pill.soulTarget === "wifi") pill.soulTarget = ""
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: pill.wifiDev !== null
+                        visible: pill.wifiShown
                         width: 15 * pill.s
                         height: 15 * pill.s
 
@@ -1262,7 +1466,7 @@ Item {
                             anchors.fill: parent
                             anchors.margins: -6 * pill.s
                             hoverEnabled: true
-                            enabled: hover.live
+                            enabled: hover.live && wifiIcon.visible
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             cursorShape: Qt.PointingHandCursor
                             onClicked: (e) => {
@@ -1279,9 +1483,11 @@ Item {
 
                     Item {
                         id: btIcon
+                        onVisibleChanged: if (!visible && pill.soulTarget === "bt") pill.soulTarget = ""
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: pill.btAdapter !== null
-                        width: 15 * pill.s + (btLowPct.visible ? btLowPct.implicitWidth + 4 * pill.s : 0)
+                        visible: pill.bluetoothShown || pill.peripheralWarning
+                        width: (pill.bluetoothShown ? 15 * pill.s : 0)
+                            + (pill.peripheralWarning ? btLowPct.implicitWidth + (pill.bluetoothShown ? 4 * pill.s : 0) : 0)
                         height: 15 * pill.s
 
                         GlyphIcon {
@@ -1289,6 +1495,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 15 * pill.s
                             height: 15 * pill.s
+                            visible: pill.bluetoothShown
                             name: "bluetooth"
                             color: btArea.containsMouse ? Theme.cream
                                 : (Peripherals.connectedCount > 0 ? Theme.vermLit
@@ -1300,7 +1507,7 @@ Item {
                             id: btLowPct
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: Peripherals.lowestPct >= 0 && Peripherals.lowestPct <= Peripherals.lowAt
+                            visible: pill.peripheralWarning
                             text: Peripherals.lowestPct + "%"
                             color: Theme.vermLit
                             font.family: Theme.font
@@ -1314,16 +1521,16 @@ Item {
                             anchors.fill: parent
                             anchors.margins: -6 * pill.s
                             hoverEnabled: true
-                            enabled: hover.live
+                            enabled: hover.live && btIcon.visible
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             cursorShape: Qt.PointingHandCursor
                             onClicked: (e) => {
                                 if (e.button === Qt.RightButton) {
-                                    if (pill.btAdapter)
+                                    if (pill.bluetoothShown)
                                         pill.btAdapter.enabled = !pill.btAdapter.enabled;
                                     return;
                                 }
-                                pill.requestSurface("bt");
+                                pill.requestSurface(pill.bluetoothShown ? "bt" : "battery");
                             }
                             onContainsMouseChanged: if (containsMouse) pill.soulTarget = "bt"
                         }
@@ -1331,20 +1538,42 @@ Item {
 
                     Item {
                         id: batteryIcon
+                        onVisibleChanged: if (!visible && pill.soulTarget === "battery") pill.soulTarget = ""
+                        objectName: "batteryEntry"
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: Battery.present
-                        width: battPct.implicitWidth
+                        /** System battery, else the weakest reporting peripheral. */
+                        readonly property var peripheral: Battery.present ? null : Peripherals.weakest
+                        readonly property bool shown: Battery.present || peripheral !== null
+                        readonly property bool low: Battery.present ? Battery.low
+                            : peripheral !== null && Peripherals.pct(peripheral) <= Peripherals.lowAt
+                        visible: pill.batteryShown
+                        width: battRow.implicitWidth
                         height: 17 * pill.s
 
-                        Text {
-                            id: battPct
+                        Row {
+                            id: battRow
                             anchors.centerIn: parent
-                            text: Battery.pct + "%"
-                            color: Battery.low ? Theme.vermLit : (Battery.charging ? Theme.flameGlow : Theme.subtle)
-                            font.family: Theme.font
-                            font.pixelSize: 13 * pill.s
-                            font.weight: Battery.charging ? Font.DemiBold : Font.Medium
-                            font.features: { "tnum": 1 }
+                            spacing: 3 * pill.s
+
+                            GlyphIcon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: batteryIcon.peripheral !== null
+                                width: 13 * pill.s
+                                height: width
+                                name: batteryIcon.peripheral ? Peripherals.glyphFor(batteryIcon.peripheral) : ""
+                                color: batteryIcon.low ? Theme.danger : Theme.secondaryText
+                                stroke: 1.7
+                            }
+                            Text {
+                                id: battPct
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: (batteryIcon.peripheral ? Peripherals.pct(batteryIcon.peripheral) : Battery.pct) + "%"
+                                color: batteryIcon.low ? Theme.danger : (Battery.charging ? Theme.flameGlow : Theme.secondaryText)
+                                font.family: Theme.font
+                                font.pixelSize: 13 * pill.s
+                                font.weight: Battery.charging ? Font.DemiBold : Font.Medium
+                                font.features: { "tnum": 1 }
+                            }
                         }
 
                         MouseArea {
@@ -1352,7 +1581,7 @@ Item {
                             anchors.fill: parent
                             anchors.margins: -6 * pill.s
                             hoverEnabled: true
-                            enabled: hover.live
+                            enabled: hover.live && batteryIcon.visible
                             cursorShape: Qt.PointingHandCursor
                             onClicked: pill.requestSurface("battery")
                             onContainsMouseChanged: if (containsMouse) pill.soulTarget = "battery"
@@ -1362,6 +1591,8 @@ Item {
 
                 Item {
                     id: inboxIcon
+                    onVisibleChanged: if (!visible && pill.soulTarget === "inbox") pill.soulTarget = ""
+                    visible: pill.expandedModules.inbox
                     anchors.verticalCenter: parent.verticalCenter
                     width: 17 * pill.s
                     height: 17 * pill.s
@@ -1374,7 +1605,7 @@ Item {
                     }
 
                     Rectangle {
-                        visible: Notifs.unread > 0
+                        visible: Notifs.unread > 0 && Notifs.missedCount === 0
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.topMargin: -2 * pill.s
@@ -1390,7 +1621,7 @@ Item {
                         anchors.fill: parent
                         anchors.margins: -6 * pill.s
                         hoverEnabled: true
-                        enabled: hover.live
+                        enabled: hover.live && inboxIcon.visible
                         cursorShape: Qt.PointingHandCursor
                         onClicked: pill.requestSurface("link")
                         onContainsMouseChanged: if (containsMouse) pill.soulTarget = "inbox"
@@ -1399,6 +1630,8 @@ Item {
 
                 Item {
                     id: mixerIcon
+                    onVisibleChanged: if (!visible && pill.soulTarget === "mixer") pill.soulTarget = ""
+                    visible: pill.expandedModules.mixer
                     anchors.verticalCenter: parent.verticalCenter
                     width: 17 * pill.s
                     height: 17 * pill.s
@@ -1412,10 +1645,11 @@ Item {
 
                     MouseArea {
                         id: mixerArea
+                        objectName: "pillMixerButton"
                         anchors.fill: parent
                         anchors.margins: -6 * pill.s
                         hoverEnabled: true
-                        enabled: hover.live
+                        enabled: hover.live && mixerIcon.visible
                         cursorShape: Qt.PointingHandCursor
                         onClicked: pill.requestSurface("mixer")
                         onContainsMouseChanged: if (containsMouse) pill.soulTarget = "mixer"
@@ -1424,6 +1658,8 @@ Item {
 
                 Item {
                     id: sysmonIcon
+                    onVisibleChanged: if (!visible && pill.soulTarget === "sysmon") pill.soulTarget = ""
+                    visible: pill.expandedModules.system
                     anchors.verticalCenter: parent.verticalCenter
                     width: 17 * pill.s
                     height: 17 * pill.s
@@ -1440,7 +1676,7 @@ Item {
                         anchors.fill: parent
                         anchors.margins: -6 * pill.s
                         hoverEnabled: true
-                        enabled: hover.live
+                        enabled: hover.live && sysmonIcon.visible
                         cursorShape: Qt.PointingHandCursor
                         onClicked: pill.requestSurface("sysmon")
                         onContainsMouseChanged: if (containsMouse) pill.soulTarget = "sysmon"
@@ -1449,6 +1685,8 @@ Item {
 
                 Item {
                     id: recorderIcon
+                    onVisibleChanged: if (!visible && pill.soulTarget === "recorder") pill.soulTarget = ""
+                    visible: pill.expandedModules.recorder
                     anchors.verticalCenter: parent.verticalCenter
                     width: 17 * pill.s
                     height: 17 * pill.s
@@ -1469,7 +1707,7 @@ Item {
                         radius: width / 2
                         color: Theme.verm
                         SequentialAnimation on opacity {
-                            running: ScreenRec.recording
+                            running: ScreenRec.recording && !Flags.reduceMotion
                             loops: Animation.Infinite
                             NumberAnimation { to: 0.4; duration: 500; easing.type: Easing.InOutSine }
                             NumberAnimation { to: 1; duration: 500; easing.type: Easing.InOutSine }
@@ -1481,7 +1719,7 @@ Item {
                         anchors.fill: parent
                         anchors.margins: -6 * pill.s
                         hoverEnabled: true
-                        enabled: hover.live
+                        enabled: hover.live && recorderIcon.visible
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.PointingHandCursor
                         onClicked: (e) => {
@@ -1502,6 +1740,7 @@ Item {
 
                 Item {
                     id: settingsIcon
+                    objectName: "pillSettingsIcon"
                     anchors.verticalCenter: parent.verticalCenter
                     width: 17 * pill.s
                     height: 17 * pill.s
@@ -1527,6 +1766,8 @@ Item {
 
                 Item {
                     id: powerIcon
+                    onVisibleChanged: if (!visible && pill.soulTarget === "power") pill.soulTarget = ""
+                    visible: pill.expandedModules.power
                     anchors.verticalCenter: parent.verticalCenter
                     width: 17 * pill.s
                     height: 17 * pill.s
@@ -1543,21 +1784,68 @@ Item {
                         anchors.fill: parent
                         anchors.margins: -6 * pill.s
                         hoverEnabled: true
-                        enabled: hover.live
+                        enabled: hover.live && powerIcon.visible
                         cursorShape: Qt.PointingHandCursor
                         onClicked: pill.requestSurface("power")
                         onContainsMouseChanged: if (containsMouse) pill.soulTarget = "power"
                     }
                 }
             }
+
+        }
+
+        Rectangle {
+            id: pinButton
+            objectName: "pillPinButton"
+            // Lives in the row's right padding and only shows when it matters.
+            anchors.left: hoverRow.right
+            anchors.leftMargin: 3 * pill.s - hoverRow.width * (1 - hoverRow.scale) / 2
+            anchors.verticalCenter: hoverRow.verticalCenter
+            opacity: pill.held || activeFocus || pinArea.containsMouse ? 1 : 0
+            width: 14 * pill.s
+            height: width
+            radius: width / 2
+            color: pinArea.pressed ? Theme.accentContainer
+                : pinArea.containsMouse || activeFocus ? Theme.frameBg : "transparent"
+            border.color: activeFocus ? Theme.focusRing : "transparent"
+            activeFocusOnTab: hover.live
+
+            Accessible.role: Accessible.Button
+            Accessible.name: pill.pinned ? "Unpin Pill" : "Pin Pill"
+            Accessible.onPressAction: pill.pinned = !pill.pinned
+
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    if (!event.isAutoRepeat)
+                        pill.pinned = !pill.pinned;
+                    event.accepted = true;
+                }
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 5 * pill.s
+                height: width
+                radius: width / 2
+                color: pill.held ? Theme.accentText : Theme.secondaryText
+            }
+
+            MouseArea {
+                id: pinArea
+                objectName: "pillPinTarget"
+                anchors.fill: parent
+                hoverEnabled: true
+                enabled: hover.live
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pill.pinned = !pill.pinned
+            }
         }
     }
 
     /**
-     * Morphing surfaces, one latch-once Loader each (see surfaceItem). Eager,
+     * Morphing surfaces, one latch-once PillFace each (see surfaceItem). Eager,
      * they dominated startup and per-monitor RAM; now a surface is built
-     * synchronously on its first open and kept. Each loader fills the pill so
-     * the PillSurface inside anchors exactly as it did as a direct child.
+     * synchronously on its first open and kept.
      *
      * The hot trio preloads shortly after startup: the mixer needs its Pipewire
      * trackers bound before it looks right, so a cold first open visibly popped
@@ -1573,325 +1861,359 @@ Item {
         }
     }
 
-    Loader {
+    PillFace {
         id: ldMixer
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "mixer"
         sourceComponent: Mixer {
             s: pill.s
             open: pill.mixerOpen
-            morphCloseness: pill.morphCloseness
         }
     }
 
-    Loader {
+    PillFace {
         id: ldCalendar
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "calendar"
         sourceComponent: Calendar {
             s: pill.s
             open: pill.calendarOpen
-            morphCloseness: pill.morphCloseness
         }
     }
 
-    Loader {
+    PillFace {
         id: ldLauncher
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "launcher"
         sourceComponent: Launcher {
             s: pill.s
             open: pill.launcherOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
+            onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldWall
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "wallpaper"
         sourceComponent: Wallpaper {
             s: pill.s
             open: pill.wallpaperOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
         }
     }
 
-    Loader {
+    PillFace {
         id: ldPower
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "power"
         sourceComponent: Power {
             s: pill.s
             open: pill.powerOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
         }
     }
 
-    Loader {
+    PillFace {
         id: ldMedia
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "media"
         sourceComponent: Media {
             s: pill.s
             open: pill.mediaOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
         }
     }
 
-    Loader {
+    PillFace {
         id: ldLink
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "link"
         sourceComponent: Link {
             s: pill.s
             open: pill.linkOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
         }
     }
 
-    Loader {
+    PillFace {
         id: ldWifi
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "wifi"
         sourceComponent: WifiSurface {
             s: pill.s
             open: pill.wifiOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
         }
     }
 
-    Loader {
+    PillFace {
         id: ldBt
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "bt"
         sourceComponent: BtSurface {
             s: pill.s
             open: pill.btOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
         }
     }
 
-    Loader {
+    PillFace {
         id: ldBattery
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "battery"
         sourceComponent: BatterySurface {
             s: pill.s
             open: pill.batteryOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
         }
     }
 
-    Loader {
+    PillFace {
         id: ldSettings
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "settings"
         sourceComponent: Settings {
             s: pill.s
             open: pill.settingsOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldKeybinds
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "keybinds"
         sourceComponent: Keybinds {
             s: pill.s
             open: pill.keybindsOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldRecorder
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "recorder"
         sourceComponent: Recorder {
             s: pill.s
             screenName: pill.screenName
             open: pill.recorderOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
         }
     }
 
-    Loader {
+    PillFace {
         id: ldSysmon
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "sysmon"
         sourceComponent: SysmonSurface {
             s: pill.s
             open: pill.sysmonOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
         }
     }
 
-    Loader {
+    PillFace {
+        id: ldCast
+        host: pill
+        face: "cast"
+        sourceComponent: CastSurface {
+            s: pill.s
+            open: pill.surface === "cast"
+            outputName: pill.screenName
+            onRequestClose: pill.requestClose()
+        }
+    }
+
+    PillFace {
+        id: ldDiagnostics
+        host: pill
+        face: "diagnostics"
+        sourceComponent: HealthSurface {
+            s: pill.s
+            open: pill.surface === "diagnostics"
+            onRequestClose: pill.requestClose()
+        }
+    }
+
+    PillFace {
+        id: ldAgents
+        host: pill
+        face: "agents"
+        sourceComponent: AgentSurface {
+            s: pill.s
+            open: pill.surface === "agents"
+            iconName: "activity"
+            onRequestClose: pill.requestClose()
+        }
+    }
+
+    PillFace {
         id: ldAppearance
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "appearance"
         sourceComponent: Appearance {
             s: pill.s
             open: pill.appearanceOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldPillSettings
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "pillsettings"
         sourceComponent: PillSettings {
             s: pill.s
             open: pill.pillsettingsOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldDisplay
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "display"
         sourceComponent: Display {
             s: pill.s
             open: pill.displayOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldInput
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "input"
         sourceComponent: Input {
             s: pill.s
             open: pill.inputOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldLook
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "look"
         sourceComponent: Look {
             s: pill.s
             open: pill.lookOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldIdlelock
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "idlelock"
         sourceComponent: IdleLock {
             s: pill.s
             open: pill.idlelockOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldApiKeys
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "api-keys"
         sourceComponent: ApiKeys {
             s: pill.s
             open: pill.apiKeysOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldFontpicker
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "fontpicker"
         sourceComponent: FontPicker {
             s: pill.s
             open: pill.fontpickerOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
 
-    Loader {
+    PillFace {
         id: ldGettingStarted
-        active: false
-        anchors.fill: parent
+        host: pill
+        face: "getting-started"
         sourceComponent: GettingStarted {
             s: pill.s
             open: pill.gettingStartedOpen
-            morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
         }
     }
+
+    PillFace {
+        host: pill
+        face: "osd"
+        insetX: 18 * pill.s
+        insetY: 12 * pill.s
 
     Osd {
         id: osd
         anchors.fill: parent
-        anchors.topMargin: 12 * pill.s
-        anchors.leftMargin: 18 * pill.s
-        anchors.rightMargin: 18 * pill.s
-        anchors.bottomMargin: 12 * pill.s
         s: pill.s
         screenName: pill.screenName
-        suppressed: pill.surfaceOpen || pill.held
+        suppressed: pill.surfaceOpen
         expanded: pill.expanded
-        enabled: pill.mode === "osd"
-        opacity: pill.mode === "osd" ? 1 : 0
-        visible: opacity > 0.01
-        Behavior on opacity {
-            NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard }
+    }
+    }
+
+    /** Transient card. CardHost picks the Pill; stays loaded through its fade-out. */
+    PillFace {
+        id: cardFace
+        host: pill
+        face: "card"
+        active: pill.cardActive || shown
+        insetX: (CardHost.shownKind === "storage" ? 10 : 14) * pill.s
+        insetY: (CardHost.shownKind === "storage" ? 10 : 12) * pill.s
+        sourceComponent: CardHost.shownKind === "storage" ? storageCard : captureCard
+    }
+
+    Component {
+        id: captureCard
+        CaptureCard { s: pill.s; live: pill.mode === "card" }
+    }
+    Component {
+        id: storageCard
+        StorageToast {
+            s: pill.s
+            iconName: "usb"
+
+            HoverHandler {
+                id: cardHover
+                readonly property bool holding: hovered && pill.mode === "card"
+                onHoldingChanged: CardHost.hovered = holding
+            }
+            Component.onDestruction: if (cardHover.holding) CardHost.hovered = false
         }
     }
 
-    Loader {
-        id: toastLoader
-        active: pill.toastActive
-        anchors.fill: parent
-        anchors.topMargin: 12 * pill.s
-        anchors.leftMargin: 16 * pill.s
-        anchors.rightMargin: 16 * pill.s
-        anchors.bottomMargin: 12 * pill.s
-        enabled: pill.mode === "toast"
-        opacity: pill.mode === "toast" ? 1 : 0
-        visible: opacity > 0.01
-        Behavior on opacity {
-            NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard }
-        }
+    PillFace {
+        id: toastFace
+        host: pill
+        face: "toast"
+        active: pill.toastActive || (shown && pill.lastToast !== null && !flung)
+        insetX: 16 * pill.s
+        insetY: 12 * pill.s
+        readonly property bool flung: pill.swipeX !== 0 || pill.swipeY !== 0
 
         sourceComponent: Item {
             implicitHeight: toastContent.implicitHeight
@@ -1904,17 +2226,17 @@ Item {
                 s: pill.s
                 live: pill.mode === "toast"
                 host: pill
-                notif: Notifs.popups.length > 0 ? Notifs.popups[Notifs.popups.length - 1] : null
+                notif: pill.toastNotif || (toastFace.flung ? null : pill.lastToast)
             }
 
             Text {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                visible: Notifs.popups.length > 1
-                text: "+" + (Notifs.popups.length - 1)
-                color: Theme.dim
+                visible: Notifs.popupCount(pill.screenName) > 1
+                text: "+" + (Notifs.popupCount(pill.screenName) - 1)
+                color: Theme.mutedText
                 font.family: Theme.font
-                font.pixelSize: 9 * pill.s
+                font.pixelSize: Theme.px(9.5, pill.s, 9)
                 font.weight: Font.DemiBold
             }
         }
@@ -1928,16 +2250,12 @@ Item {
      * to the inline sub-choice. A pick fires ScreenRec.prepareScreen / prepareWindow
      * → targetReady → the central countdown, then closes.
      */
-    Item {
+    PillFace {
         id: quickChooser
-        anchors.fill: parent
-        anchors.margins: 6 * pill.s
-        enabled: pill.mode === "quickChoose"
-        opacity: pill.mode === "quickChoose" ? Math.pow(pill.morphCloseness, 1.3) : 0
-        visible: opacity > 0.01
-        Behavior on opacity {
-            NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard }
-        }
+        host: pill
+        face: "quickChoose"
+        insetX: 6 * pill.s
+        insetY: 6 * pill.s
 
         Row {
             id: quickSources
@@ -2064,7 +2382,7 @@ Item {
             width: 12 * pill.s
             height: 12 * pill.s
             name: "chevron-left"
-            color: qBackArea.containsMouse ? Theme.cream : Theme.faint
+            color: qBackArea.containsMouse ? Theme.cream : Theme.mutedText
             stroke: 2
 
             MouseArea {
@@ -2084,15 +2402,10 @@ Item {
      * (mode "quickCount"): a big flame-glow numeral over a small "GET READY" label.
      * Tapping cancels. The surface's own in-bar countdown covers the surface case.
      */
-    Item {
+    PillFace {
         id: quickCount
-        anchors.fill: parent
-        enabled: pill.mode === "quickCount"
-        opacity: pill.mode === "quickCount" ? Math.pow(pill.morphCloseness, 1.3) : 0
-        visible: opacity > 0.01
-        Behavior on opacity {
-            NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard }
-        }
+        host: pill
+        face: "quickCount"
 
         Column {
             anchors.centerIn: parent
@@ -2110,7 +2423,7 @@ Item {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "GET READY"
-                color: Theme.dim
+                color: Theme.mutedText
                 font.family: Theme.font
                 font.pixelSize: 8.5 * pill.s
                 font.weight: Font.Bold
@@ -2125,5 +2438,5 @@ Item {
             onClicked: ScreenRec.cancel()
         }
     }
-
+    }
 }

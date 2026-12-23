@@ -2,14 +2,81 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import "Singletons"
+import "lib/pill-modules.js" as Modules
 
 /** Sparrow Pill visibility and appearance preferences. */
 SettingsSurface {
     id: root
+    objectName: "pillSettingsPage"
 
     backSurface: "settings"
     property string openPicker: ""
     property bool outputsExpanded: false
+    property bool controlsOpen: false
+    property string controlsFace: "expanded"
+    readonly property string controlsOutput: selectedOutput ? selectedOutputIdentity : ""
+    readonly property var storedModules: Flags.pillOutputValue(controlsOutput, "modules", null)
+    readonly property var sharedModules: Modules.resolve(Flags.pillModules, null, controlsFace)
+    readonly property var effectiveModules: Modules.resolve(Flags.pillModules, storedModules, controlsFace)
+    readonly property bool customFace: Modules.read(controlsOutput ? storedModules : Flags.pillModules,
+        controlsFace) !== null
+    readonly property var controlOptions: [
+        { key: "weather", label: "Weather" },
+        { key: "tray", label: "System tray" },
+        { key: "paseo", label: "Paseo badge" },
+        { key: "dnd", label: "Pin Do Not Disturb" },
+        { key: "awake", label: "Pin Keep Awake" },
+        { key: "wifi", label: "Wi-Fi" },
+        { key: "bluetooth", label: "Bluetooth" },
+        { key: "battery", label: "Battery" },
+        { key: "inbox", label: "Inbox" },
+        { key: "mixer", label: "Mixer" },
+        { key: "system", label: "System" },
+        { key: "recorder", label: "Recorder" },
+        { key: "power", label: "Power" }
+    ].filter(option => Object.prototype.hasOwnProperty.call(Modules.resolve(null, null, controlsFace), option.key))
+
+    property int moduleRowsRevision: 0
+    function refreshModuleRows() { ++moduleRowsRevision; }
+
+    function writeModules(value) {
+        if (controlsOutput)
+            Flags.setPillOutputValue(controlsOutput, "modules", value);
+        else
+            Flags.pillModules = value || {};
+    }
+
+    function setModule(key, value) {
+        writeModules(Modules.set(Flags.pillModules, storedModules, !!controlsOutput,
+            controlsFace, key, value));
+    }
+
+    function resetControls() {
+        writeModules(Modules.reset(controlsOutput ? storedModules : Flags.pillModules, controlsFace));
+    }
+
+    function showControls(open) {
+        controlsOpen = open;
+        openPicker = "";
+        settingsFlick.contentY = 0;
+        focusRowItem = null;
+        kbIndex = -1;
+    }
+
+    function setControlsFace(face) {
+        controlsFace = face;
+        settingsFlick.contentY = 0;
+    }
+
+    onFocusRowItemChanged: {
+        if (!controlsOpen || !focusRowItem)
+            return;
+        const y = focusRowItem.mapToItem(body, 0, 0).y;
+        if (y < settingsFlick.contentY)
+            settingsFlick.contentY = y;
+        else if (y + focusRowItem.height > settingsFlick.contentY + settingsFlick.height)
+            settingsFlick.contentY = y + focusRowItem.height - settingsFlick.height;
+    }
     /** Empty selects the global defaults; otherwise this is a Niri output identity. */
     property string selectedOutputIdentity: ""
 
@@ -131,7 +198,25 @@ SettingsSurface {
     }
 
     function buildRows() {
+        const scope = { item: outputRow, kind: "seg", vals: outputOptions.map(o => o.value),
+            get: () => root.selectedOutputIdentity, set: v => root.selectedOutputIdentity = v };
+        if (controlsOpen) {
+            const rows = outputs.length > 0 ? [scope] : [];
+            rows.push({ item: faceRow, kind: "seg", vals: ["expanded", "rest"],
+                get: () => root.controlsFace, set: v => root.setControlsFace(v) });
+            if (customFace)
+                rows.push({ item: resetRow, kind: "seg", vals: [true],
+                    get: () => false, set: () => root.resetControls() });
+            void moduleRowsRevision;
+            for (let i = 0; i < moduleRows.count; ++i) {
+                const row = moduleRows.itemAt(i);
+                if (row)
+                    rows.push({ item: row, kind: "toggle", get: () => row.checked, set: v => row.setChecked(v) });
+            }
+            return rows;
+        }
         var result = [
+            { item: controlsRow, kind: "toggle", get: () => false, set: v => root.showControls(v) },
             { item: modeRow, kind: "seg", vals: ["all", "selected"],
                 get: function () { return Flags.pillDisplayMode; },
                 set: function (value) { Flags.pillDisplayMode = value; } },
@@ -152,9 +237,7 @@ SettingsSurface {
             }
         }
         if (root.outputs.length > 0)
-            result.push({ item: outputRow, kind: "seg", vals: root.outputOptions.map(function (o) { return o.value; }),
-                get: function () { return root.selectedOutputIdentity; },
-                set: function (v) { root.selectedOutputIdentity = v; } });
+            result.push(scope);
         result.push(
             { item: scaleRow, kind: "seg", vals: root.settingOptions("uiScale").map(function (o) { return o.value; }),
                 get: function () { return root.settingChoice("uiScale"); },
@@ -175,7 +258,10 @@ SettingsSurface {
             return Flags.pillOutputValue(String(output.identity || output.name), "enabled", false) === true;
         })
 
-    onActiveChanged: if (active) chooseInitialOutput()
+    onActiveChanged: if (active) {
+        chooseInitialOutput();
+        showControls(false);
+    }
     onOutputsChanged: if (active) chooseInitialOutput()
     rows: buildRows()
 
@@ -188,15 +274,20 @@ SettingsSurface {
 
         SettingsHeader {
             s: root.s
-            title: "PILL"
+            title: root.controlsOpen ? "PILL CONTROLS" : "PILL"
             showBack: true
+            showDivider: true
         }
+
+        Item { width: 1; height: 6 * root.s }
+
+        Item {
+            width: parent.width
+            height: Math.min(body.implicitHeight, 430 * root.s)
 
         Flickable {
             id: settingsFlick
-            width: parent.width
-            height: Math.min(body.implicitHeight, 430 * root.s)
-            implicitHeight: height
+            anchors.fill: parent
             contentWidth: width
             contentHeight: body.implicitHeight
             clip: true
@@ -208,7 +299,24 @@ SettingsSurface {
                 spacing: 0
 
                 SettingsRow {
+                    id: controlsRow
+                    objectName: "pillControlsEntry"
+                    visible: !root.controlsOpen
+                    surface: root
+                    icon: "pill"
+                    name: "Controls"
+
+                    GlyphIcon {
+                        width: 15 * root.s
+                        height: width
+                        name: "chevron-right"
+                        color: Theme.iconDim
+                    }
+                }
+
+                SettingsRow {
                     id: modeRow
+                    visible: !root.controlsOpen
                     surface: root
                     icon: "monitor"
                     name: "Show on"
@@ -222,8 +330,9 @@ SettingsSurface {
 
                 SettingsRow {
                     id: revealRow
+                    visible: !root.controlsOpen
                     surface: root
-                    icon: "monitor"
+                    icon: "pill"
                     name: "Reveal"
                     sub: root.noOutputsSelected ? "Hover fallback while all displays are hidden" : "Always visible or reveal on hover"
                     SettingsSeg {
@@ -237,7 +346,7 @@ SettingsSurface {
                 SettingsRow {
                     id: outputSummaryRow
                     surface: root
-                    visible: Flags.pillDisplayMode === "selected"
+                    visible: !root.controlsOpen && Flags.pillDisplayMode === "selected"
                     icon: "monitor"
                     name: "Displays"
                     sub: root.outputs.filter(function (output) {
@@ -246,7 +355,6 @@ SettingsSurface {
                     GlyphIcon {
                         width: 14 * root.s
                         height: 14 * root.s
-                        anchors.verticalCenter: parent.verticalCenter
                         name: root.outputsExpanded ? "chevron-up" : "chevron-down"
                         color: Theme.iconDim
                         stroke: 2
@@ -274,7 +382,7 @@ SettingsSurface {
                         SettingsRow {
                             id: screenRow
                             surface: root
-                            visible: Flags.pillDisplayMode === "selected" && root.outputsExpanded
+                            visible: !root.controlsOpen && Flags.pillDisplayMode === "selected" && root.outputsExpanded
                             icon: "monitor"
                             name: root.outputLabel(displayEntry.modelData)
                             sub: displayEntry.modelData.name
@@ -298,6 +406,7 @@ SettingsSurface {
                     icon: "monitor"
                     DisplayPicker {
                         width: 225 * root.s
+                        height: implicitHeight
                         s: root.s
                         label: ""
                         labelWidth: 0
@@ -313,7 +422,68 @@ SettingsSurface {
                 }
 
                 SettingsRow {
+                    id: faceRow
+                    visible: root.controlsOpen
+                    surface: root
+                    name: "Face"
+                    sub: root.controlsFace === "rest" && (Flags.pillRevealMode === "hover" || root.noOutputsSelected)
+                        ? "Hover mode skips Rest" : ""
+
+                    SettingsSeg {
+                        s: root.s
+                        options: [{ label: "Expanded", value: "expanded" }, { label: "Rest", value: "rest" }]
+                        value: root.controlsFace
+                        onPicked: value => root.setControlsFace(value)
+                    }
+                }
+
+                SettingsRow {
+                    id: resetRow
+                    objectName: "pillControlsReset"
+                    visible: root.controlsOpen
+                    enabled: root.customFace
+                    surface: root
+                    name: root.controlsOutput ? (root.customFace ? "Display override" : "Uses default")
+                        : "Shared default"
+
+                    SettingsSeg {
+                        s: root.s
+                        options: [{ label: root.controlsOutput ? "Use default" : "Reset", value: true }]
+                        onPicked: root.resetControls()
+                    }
+                }
+
+                Repeater {
+                    id: moduleRows
+                    model: root.controlsOpen ? root.controlOptions : []
+                    onItemAdded: Qt.callLater(root.refreshModuleRows)
+                    onItemRemoved: Qt.callLater(root.refreshModuleRows)
+
+                    SettingsRow {
+                        id: moduleRow
+                        required property var modelData
+                        readonly property bool checked: root.effectiveModules[modelData.key] === true
+                        function setChecked(value) { root.setModule(modelData.key, value); }
+
+                        objectName: "pillControl:" + modelData.key
+                        surface: root
+                        compact: true
+                        name: modelData.label
+                        sub: root.controlsOutput && checked !== root.sharedModules[modelData.key]
+                            ? (root.sharedModules[modelData.key] ? "Default on" : "Default off") : ""
+
+                        LinkToggle {
+                            s: root.s
+                            on: moduleRow.checked
+                            Accessible.name: moduleRow.name
+                            onToggled: moduleRow.setChecked(!moduleRow.checked)
+                        }
+                    }
+                }
+
+                SettingsRow {
                     id: scaleRow
+                    visible: !root.controlsOpen
                     surface: root
                     name: "Pill size"
                     icon: "scaling"
@@ -337,6 +507,7 @@ SettingsSurface {
 
                 SettingsRow {
                     id: gapRow
+                    visible: !root.controlsOpen
                     surface: root
                     name: "Top spacing"
                     icon: "arrow-up"
@@ -360,9 +531,11 @@ SettingsSurface {
 
                 SettingsRow {
                     id: pillGapRow
+                    visible: !root.controlsOpen
                     surface: root
+                    icon: "arrow-down-up"
                     name: "Pill gap"
-                    icon: "arrow-up"
+                    last: true
                     PillValueControl {
                         id: pillGapControl
                         s: root.s
@@ -382,11 +555,11 @@ SettingsSurface {
                 }
 
                 Text {
-                    visible: root.outputs.length === 0
+                    visible: !root.controlsOpen && root.outputs.length === 0
                     width: parent.width - 24 * root.s
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Connect a display to set per-display Pill options."
-                    color: Theme.faint
+                    color: Theme.mutedText
                     font.family: Theme.font
                     font.pixelSize: 10.5 * root.s
                     wrapMode: Text.WordWrap
@@ -395,6 +568,9 @@ SettingsSurface {
 
                 Item { width: 1; height: 12 * root.s }
             }
+        }
+        ScrollCue { flick: settingsFlick; s: root.s }
+        WheelScroller { anchors.fill: parent; s: root.s; flick: settingsFlick }
         }
     }
 }

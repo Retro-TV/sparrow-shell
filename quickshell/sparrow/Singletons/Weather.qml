@@ -25,7 +25,7 @@ Singleton {
 
     property int tempNow: 0
     property int codeNow: 0
-    property int humidity: 0
+    property int humidity: -1
     property bool isDay: true
     property string city: ""
     property var hourly: []
@@ -35,9 +35,13 @@ Singleton {
     property real lat: 0
     property real lon: 0
     property bool located: false
-    property string locationQuery: ""
-    property string forecastQuery: ""
-    property bool locationFailed: false
+    property int revision: 0
+    property string phase: "unconfigured"
+    property double lastUpdated: 0
+    property double clock: Date.now()
+    readonly property int refreshInterval: 1200000
+    readonly property bool stale: ready && (phase === "offline"
+        || clock - lastUpdated >= 2 * refreshInterval)
     readonly property bool configured: Flags.weatherCity.trim().length > 0
 
     /** Map a WMO weather code to the matching vector weather icon. */
@@ -83,7 +87,9 @@ Singleton {
     function fetchWeather() {
         if (!located || !configured || wxProc.running)
             return;
-        root.forecastQuery = Flags.weatherCity.trim().toLowerCase();
+        wxProc.revision = root.revision;
+        if (!ready)
+            root.phase = "forecast";
         wxProc.running = true;
     }
 
@@ -98,7 +104,6 @@ Singleton {
                 root.city = c.city || "";
                 root.lat = c.lat;
                 root.lon = c.lon;
-                root.locationQuery = c.query;
                 root.located = true;
                 root.fetchWeather();
                 return;
@@ -114,135 +119,164 @@ Singleton {
         printErrors: false
     }
 
-    /** Resolve only a location the user explicitly entered. */
     function locate() {
-        if (!root.configured) {
-            geoProc.running = false;
-            wxProc.running = false;
-            root.clearLocation();
+        if (!configured || geoProc.running)
             return;
-        }
-        root.ready = false;
-        root.located = false;
-        root.locationFailed = false;
-        geoProc.running = false;
-        wxProc.running = false;
-        root.locationQuery = Flags.weatherCity.trim().toLowerCase();
+        geoProc.revision = root.revision;
+        root.phase = "locating";
         geoProc.running = true;
     }
 
-    function clearLocation() {
-        root.tempNow = 0;
-        root.codeNow = 0;
-        root.humidity = 0;
-        root.city = "";
-        root.hourly = [];
-        root.daily = [];
+    function retry() {
+        if (!configured)
+            return;
+        if (located)
+            fetchWeather();
+        else
+            locate();
+    }
+
+    function locationChanged() {
+        root.revision++;
         root.ready = false;
         root.located = false;
-        root.locationFailed = false;
-        root.lat = 0;
-        root.lon = 0;
-        root.locationQuery = "";
-        root.forecastQuery = "";
+        root.city = "";
+        root.humidity = -1;
+        root.hourly = [];
+        root.daily = [];
+        root.lastUpdated = 0;
+        root.phase = configured ? "locating" : "unconfigured";
+        locate();
     }
 
     Connections {
         target: Flags
-        function onWeatherCityChanged() { root.locate(); }
+        function onWeatherCityChanged() { root.locationChanged(); }
     }
 
     Process {
         id: geoProc
-        command: ["curl", "-s", "--max-time", "8", "-G",
+        property int revision: -1
+        command: ["curl", "-fsS", "--max-time", "8", "-G",
             "https://geocoding-api.open-meteo.com/v1/search",
-            "--data-urlencode", "name=" + (Flags.weatherCity || ""),
+            "--data-urlencode", "name=" + Flags.weatherCity.trim(),
             "--data-urlencode", "count=1"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                if (!root.configured || root.locationQuery !== Flags.weatherCity.trim().toLowerCase())
-                    return;
-                try {
-                    var d = JSON.parse(this.text);
-                    var r = d.results && d.results[0];
-                    if (r && typeof r.latitude === "number" && typeof r.longitude === "number") {
-                        root.city = r.name || "";
-                        root.lat = r.latitude;
-                        root.lon = r.longitude;
-                        root.located = true;
-                        root.writeLoc();
-                        root.fetchWeather();
-                    } else {
-                        root.locationFailed = true;
-                    }
-                } catch (e) { root.locationFailed = true; }
-            }
-        }
+        stdout: StdioCollector { id: geoOutput }
         onExited: function(exitCode) {
-            if (exitCode !== 0 && root.configured
-                    && root.locationQuery === Flags.weatherCity.trim().toLowerCase()
-                    && !root.located)
-                root.locationFailed = true;
+            if (revision !== root.revision) {
+                Qt.callLater(root.locate);
+                return;
+            }
+            root.phase = "offline";
+            if (exitCode !== 0)
+                return;
+            try {
+                const response = JSON.parse(geoOutput.text);
+                if (!response || response.error)
+                    return;
+                const results = response.results;
+                if ((Array.isArray(results) && results.length === 0)
+                        || (results === undefined && Number.isFinite(response.generationtime_ms))) {
+                    root.phase = "notFound";
+                    return;
+                }
+                const result = Array.isArray(results) ? results[0] : null;
+                if (!result || !Number.isFinite(result.latitude) || !Number.isFinite(result.longitude))
+                    return;
+                root.city = result.name || Flags.weatherCity.trim();
+                root.lat = result.latitude;
+                root.lon = result.longitude;
+                root.located = true;
+                root.writeLoc();
+                root.phase = "forecast";
+                root.fetchWeather();
+            } catch (error) {}
         }
     }
 
     Process {
         id: wxProc
-        command: ["curl", "-s", "--max-time", "10",
+        property int revision: -1
+        command: ["curl", "-fsS", "--max-time", "10",
             "https://api.open-meteo.com/v1/forecast?latitude=" + root.lat
             + "&longitude=" + root.lon
             + "&current=temperature_2m,weather_code,is_day,relative_humidity_2m"
             + "&hourly=temperature_2m,weather_code&forecast_hours=24"
             + "&daily=weather_code,temperature_2m_max,relative_humidity_2m_mean&forecast_days=5&timezone=auto"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                if (!root.configured || root.forecastQuery !== Flags.weatherCity.trim().toLowerCase())
-                    return;
-                try {
-                    var d = JSON.parse(this.text);
-                    var cur = d.current;
-                    if (!cur)
-                        return;
-                    var rows = [];
-                    var h = d.hourly;
-                    if (h && h.time && h.temperature_2m && h.weather_code) {
-                        var n = Math.min(h.time.length, h.temperature_2m.length, h.weather_code.length);
-                        for (var i = 0; i < n; i++) {
-                            rows.push({
-                                hour: h.time[i].slice(11, 13),
-                                temp: Math.round(h.temperature_2m[i]),
-                                code: h.weather_code[i]
-                            });
-                        }
-                    }
-                    var days = [];
-                    var dd = d.daily;
-                    if (dd && dd.time && dd.weather_code && dd.temperature_2m_max && dd.relative_humidity_2m_mean) {
-                        var dn = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-                        var m = Math.min(dd.time.length, dd.weather_code.length, dd.temperature_2m_max.length, dd.relative_humidity_2m_mean.length);
-                        for (var j = 0; j < m; j++) {
-                            days.push({
-                                day: dn[new Date(dd.time[j]).getDay()],
-                                code: dd.weather_code[j],
-                                temp: Math.round(dd.temperature_2m_max[j]),
-                                rh: Math.round(dd.relative_humidity_2m_mean[j])
-                            });
-                        }
-                    }
-                    root.tempNow = Math.round(cur.temperature_2m);
-                    root.codeNow = cur.weather_code;
-                    root.humidity = Math.round(cur.relative_humidity_2m);
-                    root.isDay = cur.is_day === 1;
-                    root.hourly = rows;
-                    root.daily = days;
-                    root.ready = true;
-                } catch (e) {}
+        stdout: StdioCollector { id: forecastOutput }
+        onExited: function(exitCode) {
+            if (revision !== root.revision) {
+                Qt.callLater(root.fetchWeather);
+                return;
             }
+            root.phase = "offline";
+            if (exitCode !== 0)
+                return;
+            try {
+                var d = JSON.parse(forecastOutput.text);
+                var cur = d.current;
+                if (d.error || !cur || !Number.isFinite(cur.temperature_2m)
+                        || !Number.isInteger(cur.weather_code))
+                    return;
+                var rows = [];
+                var h = d.hourly;
+                if (h && h.time && h.temperature_2m && h.weather_code) {
+                    var n = Math.min(h.time.length, h.temperature_2m.length, h.weather_code.length);
+                    for (var i = 0; i < n; i++) {
+                        if (typeof h.time[i] !== "string" || !Number.isFinite(h.temperature_2m[i])
+                                || !Number.isInteger(h.weather_code[i]))
+                            continue;
+                        rows.push({
+                            hour: h.time[i].slice(11, 13),
+                            temp: Math.round(h.temperature_2m[i]),
+                            code: h.weather_code[i]
+                        });
+                    }
+                }
+                var days = [];
+                var dd = d.daily;
+                if (dd && dd.time && dd.weather_code && dd.temperature_2m_max) {
+                    var dn = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+                    var m = Math.min(dd.time.length, dd.weather_code.length, dd.temperature_2m_max.length);
+                    for (var j = 0; j < m; j++) {
+                        const dayIndex = new Date(dd.time[j] + "T12:00:00").getDay();
+                        if (!Number.isFinite(dayIndex) || !Number.isInteger(dd.weather_code[j])
+                                || !Number.isFinite(dd.temperature_2m_max[j]))
+                            continue;
+                        const rh = dd.relative_humidity_2m_mean?.[j];
+                        days.push({
+                            day: dn[dayIndex],
+                            code: dd.weather_code[j],
+                            temp: Math.round(dd.temperature_2m_max[j]),
+                            rh: Number.isFinite(rh) && rh >= 0 && rh <= 100 ? Math.round(rh) : -1
+                        });
+                    }
+                }
+                root.tempNow = Math.round(cur.temperature_2m);
+                root.codeNow = cur.weather_code;
+                const humidity = cur.relative_humidity_2m;
+                root.humidity = Number.isFinite(humidity) && humidity >= 0 && humidity <= 100
+                    ? Math.round(humidity) : -1;
+                root.isDay = cur.is_day === 1;
+                root.hourly = rows;
+                root.daily = days;
+                root.lastUpdated = Date.now();
+                root.clock = root.lastUpdated;
+                root.ready = true;
+                root.phase = "ready";
+            } catch (error) {}
         }
     }
 
     Timer {
-        interval: 1200000
+        interval: 60000
+        running: root.ready
+        repeat: true
+        onTriggered: root.clock = Date.now()
+    }
+
+    Timer {
+        interval: root.refreshInterval
         running: root.located
         repeat: true
         onTriggered: root.fetchWeather()

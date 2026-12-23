@@ -6,22 +6,10 @@ import Quickshell
 import "Singletons"
 
 /**
- * Calendar surface: a weather glance, the month grid, and an event editor that
- * grows out to the right when a day is picked.
- *
- * The centre is the month grid (header with month/year and prev/next nav, weekday
- * row, day cells sized to exactly the rows the month needs). Today keeps its warm
- * frame and the Ame ring; a day that holds a stored event marks its number warm
- * with a small ember dot. To the left, when Weather.ready, a slim panel shows the
- * current temperature, the condition icon and city, and the next few hours. To
- * the right, selecting a day slides open an editor listing that day's events with
- * a delete tap and an add form (start, end, title).
- *
- * The date math (offset/monthLen/rows/today/shiftMonth/resetToday) is unchanged;
- * the grid is wrapped, not rewritten. implicitWidth sums the visible panels so the
- * pill morphs wider as the editor opens; implicitHeight still drives the height
- * down to the live row count. View date resets to the real today on every open,
- * and Ame keeps targeting today via ameForm/amePoint.
+ * Calendar surface: a structured two-card composition pairing a Weather module
+ * on the left with a crisp Month grid on the right, plus a slide-out Event
+ * editor card when a day is selected. Preserves Weather's W1 state machine,
+ * Events span/recurrence support, and Ame ring/soul targeting.
  */
 PillSurface {
     id: root
@@ -46,27 +34,17 @@ PillSurface {
 
     readonly property real gridW: 282 * s
     readonly property real weatherW: 152 * s
-    readonly property real editorW: 196 * s
+    readonly property real editorW: 206 * s
     readonly property real gutter: 16 * s
 
-    // Keep the location editor reachable even before first configuration or
-    // after a typo/network failure; the unconfigured state performs no request.
     readonly property bool weatherShown: true
     readonly property bool editorShown: selectedDate.length > 0
 
-    /**
-     * Selection: selectedDate is the picked day (and a span's start), selEndDate
-     * the span's last day or "" for a single day. pickingEnd arms the grid so the
-     * next day click closes the span; hoverDay previews that span live while the
-     * pointer moves. Keys are zero-padded "YYYY-MM-DD" so a string compare spans
-     * them, even across months.
-     */
     property string selectedDate: ""
     property string selEndDate: ""
     property bool pickingEnd: false
     property int hoverDay: 0
 
-    /** Span end the grid paints: the live hover while arming, else the set end. */
     readonly property string rangeEndKey: pickingEnd && hoverDay > 0 ? dateKey(hoverDay) : selEndDate
     readonly property string rangeLo: {
         if (selectedDate.length === 0) return "";
@@ -84,14 +62,12 @@ PillSurface {
         return key.length > 0 && rangeLo.length > 0 && key >= rangeLo && key <= rangeHi;
     }
 
-    /** "ddd d MMM" for a single day, "d MMM" without the weekday. */
     function fmtDay(key, dow) {
         var p = key.split("-");
         var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
         return loc.toString(d, dow ? "ddd d MMM" : "d MMM");
     }
 
-    /** "22–25 Jun" within a month, "29 Jun – 2 Jul" across one. */
     function fmtSpan(loKey, hiKey) {
         var lp = loKey.split("-");
         var hp = hiKey.split("-");
@@ -102,25 +78,18 @@ PillSurface {
         return fmtDay(loKey, false) + " – " + fmtDay(hiKey, false);
     }
 
-    readonly property real gridHeight: grid.y + rows * cellH + (rows - 1) * rowGap
+    readonly property real gridHeight: grid.y + rows * cellH + (rows - 1) * rowGap + (pickingEnd ? 22 * s : 2 * s)
 
-    /** The weather panel and the editor each add their column plus a divider gutter only when visible. */
     implicitWidth: gridW
         + (weatherShown ? weatherW + gutter : 0)
         + (editorShown ? editorW + gutter : 0)
 
-    implicitHeight: editorShown ? Math.max(gridHeight, edCol.implicitHeight) : gridHeight
+    implicitHeight: Math.max(gridHeight, weatherShown ? wxCol.implicitHeight + 24 * s : 0,
+                             editorShown ? edCol.implicitHeight + 24 * s : 0)
 
     readonly property bool todayVisible: viewMonth === today.getMonth()
         && viewYear === today.getFullYear()
 
-    /**
-     * Ame is the focus cursor: it rings the picked day, or today when this month
-     * is in view with nothing picked. Browsing another month with nothing picked
-     * leaves no focus, so the bead parks beside the month label rather than
-     * floating over a random date cell — which read as Ame jumping somewhere
-     * random.
-     */
     readonly property bool selectedInView: selectedDate.length > 0
         && Number(selectedDate.split("-")[1]) === viewMonth + 1
         && Number(selectedDate.split("-")[0]) === viewYear
@@ -162,7 +131,6 @@ PillSurface {
             && viewYear === today.getFullYear();
     }
 
-    /** "YYYY-MM-DD" for a day number in the viewed month, zero-padded for keys. */
     function dateKey(day) {
         var m = viewMonth + 1;
         var mm = m < 10 ? "0" + m : "" + m;
@@ -193,12 +161,6 @@ PillSurface {
         hoverDay = 0;
     }
 
-    /**
-     * Click handling: while arming a span the next click sets its end (clicking
-     * the start again drops the span); a click below the start swaps the two so
-     * the earlier day stays the start. Otherwise it toggles a single day and
-     * re-clicking the open day closes the editor.
-     */
     function selectDay(day) {
         var key = dateKey(day);
         if (pickingEnd) {
@@ -224,12 +186,15 @@ PillSurface {
 
     onActiveChanged: if (active) resetToday()
 
-    Item {
+    Rectangle {
         id: weather
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: root.weatherShown ? root.weatherW : 0
+        radius: Theme.styleGroupRadius * root.s
+        color: Theme.styleGroupBg
+        border.width: 0
         clip: true
         visible: width > 1
         opacity: root.weatherShown ? 1 : 0
@@ -240,220 +205,293 @@ PillSurface {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.rightMargin: 6 * root.s
-            spacing: 9 * root.s
+            anchors.margins: (Theme.studio ? 12 : 4) * root.s
+            spacing: 10 * root.s
 
-            Text {
-                visible: !Weather.ready
-                text: Weather.configured ? "WEATHER · CHECKING CITY" : "WEATHER · OPTIONAL"
-                color: Theme.sectionText
-                font.family: Theme.font
-                font.pixelSize: 8.5 * root.s
-                font.weight: Font.DemiBold
-                font.letterSpacing: 0.8 * root.s
+            Item {
+                width: parent.width
+                height: Math.max(18, Math.round(20 * root.s))
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Theme.studio ? "Weather" : "WEATHER"
+                    textFormat: Text.PlainText
+                    color: Theme.styleHeadingColor
+                    font.family: Theme.font
+                    font.pixelSize: Theme.px(Theme.studio ? 12 : 9.5, root.s, Theme.studio ? 11 : 9)
+                    font.weight: Font.DemiBold
+                    font.capitalization: Theme.styleHeadingCaps
+                    font.letterSpacing: Theme.styleHeadingTracking * root.s
+                }
+
+                StatusChip {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    s: root.s
+                    visible: Weather.ready && Weather.humidity >= 0 && !Weather.stale
+                    glyph: "droplet"
+                    text: Weather.humidity + "%"
+                    tone: "muted"
+                }
+
+                StatusChip {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    s: root.s
+                    visible: !Weather.ready || Weather.stale
+                    text: Weather.ready ? "Stale"
+                        : Weather.phase === "notFound" ? "Not found"
+                        : Weather.phase === "offline" ? "Offline"
+                        : Weather.configured ? "Loading" : "Off"
+                    tone: Weather.phase === "notFound" || Weather.phase === "offline" ? "danger"
+                        : Weather.stale ? "accent" : "muted"
+                }
             }
-            Text {
+
+            Column {
                 visible: !Weather.ready
-                width: parent.width - 6 * root.s
-                text: !Weather.configured ? "Choose a city to fetch its forecast from Open-Meteo."
-                    : !Weather.located ? (Weather.locationFailed ? "City not found. Choose another city." : "Looking up city…")
-                    : "Forecast unavailable. Check the network or city below."
-                color: Theme.secondaryText
-                font.family: Theme.font
-                font.pixelSize: 9 * root.s
-                wrapMode: Text.WordWrap
+                width: parent.width
+                spacing: 8 * root.s
+
+                Rectangle {
+                    width: 32 * root.s
+                    height: 32 * root.s
+                    radius: 9 * root.s
+                    color: Theme.studio ? Theme.styleHoverBg : "transparent"
+                    border.width: 0
+
+                    GlyphIcon {
+                        anchors.centerIn: parent
+                        width: 17 * root.s
+                        height: 17 * root.s
+                        name: Weather.phase === "offline" || Weather.phase === "notFound" ? "cloud-fog" : "cloud"
+                        color: Weather.phase === "notFound" || Weather.phase === "offline" ? Theme.danger : Theme.iconDim
+                        stroke: 1.8
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    text: Weather.phase === "notFound" ? "City not found"
+                        : Weather.phase === "offline" ? "Forecast unavailable"
+                        : Weather.phase === "locating" ? "Looking up city…"
+                        : Weather.configured ? "Loading forecast…" : "Set a city for local weather"
+                    textFormat: Text.PlainText
+                    color: Theme.primaryText
+                    font.family: Theme.font
+                    font.pixelSize: Theme.px(11, root.s, 10)
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.2
+                }
+
+                ActionButton {
+                    id: retryWeather
+                    visible: Weather.phase === "notFound" || Weather.phase === "offline"
+                    s: root.s
+                    compact: true
+                    text: "Retry"
+                    glyph: "reboot"
+                    variant: "secondary"
+                    onClicked: Weather.retry()
+                }
             }
 
             Row {
                 visible: Weather.ready
-                spacing: 9 * root.s
+                width: parent.width
+                spacing: 10 * root.s
 
-                GlyphIcon {
+                Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 32 * root.s
-                    height: 32 * root.s
-                    name: Weather.glyphFor(Weather.codeNow, Weather.isDay)
-                    color: Theme.todayWarm
-                    stroke: 1.9
+                    width: 34 * root.s
+                    height: 34 * root.s
+                    radius: 9 * root.s
+                    color: Theme.studio ? Qt.alpha(Theme.onGlow, 0.14) : "transparent"
+                    border.width: 0
+
+                    GlyphIcon {
+                        anchors.centerIn: parent
+                        width: 24 * root.s
+                        height: 24 * root.s
+                        name: Weather.glyphFor(Weather.codeNow, Weather.isDay)
+                        color: Theme.todayWarm
+                        stroke: 1.9
+                    }
                 }
+
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 0
+                    width: Math.max(0, parent.width - 44 * root.s)
+                    spacing: 1 * root.s
+
                     Text {
                         text: Weather.tempNow + "°"
-                        color: Theme.cream
+                        textFormat: Text.PlainText
+                        color: Theme.primaryText
                         font.family: Theme.font
-                        font.pixelSize: 26 * root.s
+                        font.pixelSize: Theme.px(24, root.s, 18)
                         font.weight: Font.DemiBold
+                        font.letterSpacing: -0.5 * root.s
                         font.features: { "tnum": 1 }
                     }
                     Text {
+                        width: parent.width
+                        elide: Text.ElideRight
                         text: Weather.labelFor(Weather.codeNow)
-                        color: Theme.subtle
+                        textFormat: Text.PlainText
+                        color: Theme.secondaryText
                         font.family: Theme.font
-                        font.pixelSize: 10 * root.s
+                        font.pixelSize: Theme.px(10, root.s, 9.5)
                         font.weight: Font.Medium
                     }
                 }
             }
 
-            Row {
+            /** Explicit clickable city pill; blank disables weather lookup entirely. */
+            Rectangle {
+                id: cityBox
                 width: parent.width
-                spacing: 8 * root.s
+                height: Math.max(24, Math.round(25 * root.s))
+                radius: Theme.styleControlRadius * root.s
+                color: cityBox.editing || cityArea.containsMouse ? Theme.styleHoverBg : "transparent"
+                border.width: cityBox.editing ? 1.5 : (Theme.studio ? 0 : 1)
+                border.color: cityBox.editing ? Qt.alpha(Theme.focusRing, 0.72) : Theme.hairSoft
+                Behavior on color { ColorAnimation { duration: Motion.fast } }
+                Behavior on border.color { ColorAnimation { duration: Motion.fast } }
 
-                /** Explicit city input; blank disables weather lookup entirely. */
-                Item {
-                    id: cityBox
+                property bool editing: false
+
+                Text {
+                    id: cityText
+                    visible: !cityBox.editing
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 8 * root.s
+                    anchors.rightMargin: 8 * root.s
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - (Weather.ready ? humidityRow.width + 8 * root.s : 0)
-                    height: 14 * root.s
-
-                    property bool editing: false
-
-                    Text {
-                        id: cityText
-                        visible: !cityBox.editing
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Weather.city.length > 0 ? Weather.city : "choose city"
-                        color: cityArea.containsMouse ? Theme.subtle : Theme.dim
-                        font.family: Theme.font
-                        font.pixelSize: 9 * root.s
-                        font.weight: Font.Medium
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 0.8 * root.s
-                        elide: Text.ElideRight
-                    }
-                    MouseArea {
-                        id: cityArea
-                        visible: !cityBox.editing
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            cityField.text = Flags.weatherCity;
-                            cityBox.editing = true;
-                            cityField.forceActiveFocus();
-                            cityField.selectAll();
-                        }
-                    }
-                    TextField {
-                        id: cityField
-                        visible: cityBox.editing
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        background: null
-                        padding: 0
-                        verticalAlignment: TextInput.AlignVCenter
-                        color: Theme.cream
-                        font.family: Theme.font
-                        font.pixelSize: 9 * root.s
-                        font.weight: Font.Medium
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 0.8 * root.s
-                        placeholderText: "town"
-                        placeholderTextColor: Theme.faint
-                        selectByMouse: true
-                        selectionColor: Theme.verm
-                        onAccepted: {
-                            Flags.weatherCity = text.trim();
-                            cityBox.editing = false;
-                        }
-                        Keys.onEscapePressed: cityBox.editing = false
-                        onActiveFocusChanged: if (!activeFocus) cityBox.editing = false
+                    text: Weather.city.length > 0 ? Weather.city : (Flags.weatherCity.trim() || "Choose city…")
+                    textFormat: Text.PlainText
+                    color: Weather.city.length > 0 || Flags.weatherCity.trim().length > 0
+                        ? Theme.primaryText : Theme.mutedText
+                    font.family: Theme.font
+                    font.pixelSize: Theme.px(10, root.s, 9.5)
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                MouseArea {
+                    id: cityArea
+                    visible: !cityBox.editing
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        cityField.text = Flags.weatherCity;
+                        cityBox.editing = true;
+                        cityField.forceActiveFocus();
+                        cityField.selectAll();
                     }
                 }
-                Row {
-                    id: humidityRow
-                    visible: Weather.ready
+                TextField {
+                    id: cityField
+                    visible: cityBox.editing
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 8 * root.s
+                    anchors.rightMargin: 8 * root.s
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 3 * root.s
-
-                    GlyphIcon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 11 * root.s
-                        height: 11 * root.s
-                        name: "droplet"
-                        color: Theme.faint
-                        stroke: 1.6
+                    background: null
+                    padding: 0
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: Theme.primaryText
+                    font.family: Theme.font
+                    font.pixelSize: Theme.px(10, root.s, 9.5)
+                    font.weight: Font.DemiBold
+                    placeholderText: "City name"
+                    placeholderTextColor: Theme.mutedText
+                    selectByMouse: true
+                    selectionColor: Theme.accentContainer
+                    selectedTextColor: Theme.accentContainerInk
+                    onAccepted: {
+                        Flags.weatherCity = text.trim();
+                        cityBox.editing = false;
                     }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Weather.humidity + "%"
-                        color: Theme.faint
-                        font.family: Theme.font
-                        font.pixelSize: 9.5 * root.s
-                        font.weight: Font.Medium
-                        font.features: { "tnum": 1 }
-                    }
+                    Keys.onEscapePressed: cityBox.editing = false
+                    onActiveFocusChanged: if (!activeFocus) cityBox.editing = false
                 }
             }
 
             Rectangle {
+                visible: Weather.ready && Weather.daily.length > 0
                 width: wxCol.width
                 height: 1
                 color: Theme.hairSoft
             }
 
             Row {
+                id: dailyRow
+                visible: Weather.ready && Weather.daily.length > 0
                 width: wxCol.width
+                spacing: 4 * root.s
+
+                readonly property int cols: wxCol.width < 110 ? 3 : 4
+                readonly property real colW: (width - spacing * (cols - 1)) / cols
 
                 Repeater {
-                    model: Weather.daily.slice(0, 4)
+                    model: Weather.ready ? Weather.daily.slice(0, dailyRow.cols) : []
 
-                    Column {
+                    Rectangle {
                         id: dayCol
                         required property var modelData
-                        width: wxCol.width / 4
-                        spacing: 5 * root.s
+                        width: dailyRow.colW
+                        height: dayStack.implicitHeight + 6 * root.s
+                        radius: Theme.styleControlRadius * root.s
+                        color: "transparent"
 
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: dayCol.modelData.day
-                            color: Theme.sectionText
-                            font.family: Theme.font
-                            font.pixelSize: 9 * root.s
-                            font.weight: Font.DemiBold
-                            font.capitalization: Font.AllUppercase
-                            font.letterSpacing: 0.5 * root.s
-                        }
-                        GlyphIcon {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 15 * root.s
-                            height: 15 * root.s
-                            name: Weather.glyphFor(dayCol.modelData.code, true)
-                            color: Theme.subtle
-                            stroke: 1.7
-                        }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: dayCol.modelData.temp + "°"
-                            color: Theme.cream
-                            font.family: Theme.font
-                            font.pixelSize: 11 * root.s
-                            font.weight: Font.Medium
-                            font.features: { "tnum": 1 }
-                        }
-                        Row {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            spacing: 2 * root.s
+                        Column {
+                            id: dayStack
+                            anchors.centerIn: parent
+                            width: parent.width - 2 * root.s
+                            spacing: 4 * root.s
 
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: dayCol.modelData.day
+                                textFormat: Text.PlainText
+                                color: Theme.sectionText
+                                font.family: Theme.font
+                                font.pixelSize: Theme.px(9, root.s, 9)
+                                font.weight: Font.DemiBold
+                                font.capitalization: Font.AllUppercase
+                                font.letterSpacing: 0.4 * root.s
+                            }
                             GlyphIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 9 * root.s
-                                height: 9 * root.s
-                                name: "droplet"
-                                color: Theme.faint
-                                stroke: 1.6
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: 14 * root.s
+                                height: 14 * root.s
+                                name: Weather.glyphFor(dayCol.modelData.code, true)
+                                color: Theme.secondaryText
+                                stroke: 1.7
                             }
                             Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: dayCol.modelData.rh + "%"
-                                color: Theme.faint
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: dayCol.modelData.temp + "°"
+                                textFormat: Text.PlainText
+                                color: Theme.primaryText
                                 font.family: Theme.font
-                                font.pixelSize: 8.5 * root.s
+                                font.pixelSize: Theme.px(10.5, root.s, 9.5)
+                                font.weight: Font.DemiBold
+                                font.features: { "tnum": 1 }
+                            }
+                            Text {
+                                visible: dayCol.modelData.rh >= 0
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: dayCol.modelData.rh + "%"
+                                textFormat: Text.PlainText
+                                color: Theme.secondaryText
+                                font.family: Theme.font
+                                font.pixelSize: Theme.px(9, root.s, 9)
                                 font.weight: Font.Medium
                                 font.features: { "tnum": 1 }
                             }
@@ -465,15 +503,13 @@ PillSurface {
     }
 
     Rectangle {
-        id: weatherSeam
+        visible: root.weatherShown && !Theme.studio
         anchors.left: weather.right
-        anchors.leftMargin: root.gutter / 2
+        anchors.leftMargin: Math.round(root.gutter / 2)
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: 1
         color: Theme.hair
-        visible: root.weatherShown
-        opacity: weather.opacity
     }
 
     Item {
@@ -489,30 +525,43 @@ PillSurface {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 24 * root.s
+            height: 22 * root.s
 
-            Row {
+            Text {
+                id: monthLabel
                 anchors.left: parent.left
+                anchors.leftMargin: 4 * root.s
+                anchors.right: monthControls.left
+                anchors.rightMargin: 8 * root.s
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 0
-                Text {
-                    id: monthLabel
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.loc.standaloneMonthName(root.viewMonth, Locale.LongFormat)
-                        + " " + root.viewYear
-                    color: Theme.subtle
-                    font.family: Theme.font
-                    font.pixelSize: 11 * root.s
-                    font.weight: Font.DemiBold
-                    font.capitalization: Font.AllUppercase
-                    font.letterSpacing: 1.0 * root.s
-                }
+                text: root.loc.standaloneMonthName(root.viewMonth, Locale.LongFormat)
+                    + " " + root.viewYear
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Theme.primaryText
+                font.family: Theme.font
+                font.pixelSize: Theme.px(11, root.s, 10)
+                font.capitalization: Font.AllUppercase
+                font.letterSpacing: 1.0 * root.s
+                font.weight: Font.Bold
+                font.features: { "tnum": 1 }
             }
 
             Row {
+                id: monthControls
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 2 * root.s
+                spacing: 4 * root.s
+
+                ActionButton {
+                    visible: !root.todayVisible
+                    anchors.verticalCenter: parent.verticalCenter
+                    s: root.s
+                    compact: true
+                    text: "Today"
+                    variant: "secondary"
+                    onClicked: root.resetToday()
+                }
 
                 Repeater {
                     model: [-1, 1]
@@ -520,20 +569,23 @@ PillSurface {
                     Rectangle {
                         id: nav
                         required property int modelData
-                        width: 22 * root.s
-                        height: 22 * root.s
-                        radius: Motion.rSmall * root.s
-                        color: navArea.containsMouse ? Theme.frameBg : "transparent"
-                        border.width: navArea.containsMouse ? 1 : 0
-                        border.color: Theme.frameBorder
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 24 * root.s
+                        height: 24 * root.s
+                        radius: Theme.styleControlRadius * root.s
+                        color: navArea.containsMouse ? Theme.styleHoverBg : (Theme.studio ? Theme.styleGroupBg : "transparent")
+                        border.width: 0
+                        scale: navArea.pressed ? 0.94 : 1
+                        Behavior on color { ColorAnimation { duration: Motion.fast } }
+                        Behavior on scale { NumberAnimation { duration: Motion.fast } }
 
                         GlyphIcon {
                             anchors.centerIn: parent
-                            width: 16 * root.s
-                            height: 16 * root.s
+                            width: 14 * root.s
+                            height: 14 * root.s
                             name: nav.modelData < 0 ? "chevron-left" : "chevron-right"
-                            color: navArea.containsMouse ? Theme.cream : Theme.iconDim
-                            stroke: 1.8
+                            color: navArea.containsMouse ? Theme.primaryText : Theme.iconDim
+                            stroke: 2.0
                         }
 
                         MouseArea {
@@ -549,40 +601,47 @@ PillSurface {
         }
 
         Rectangle {
-            id: divider
-            anchors.top: header.bottom
-            anchors.topMargin: 9 * root.s
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: Theme.hair
-        }
-
-        Row {
             id: weekdays
-            anchors.top: divider.bottom
-            anchors.topMargin: 8 * root.s
+            anchors.top: header.bottom
+            anchors.topMargin: 6 * root.s
             anchors.left: parent.left
             anchors.right: parent.right
+            height: 22 * root.s
+            radius: 0
+            color: "transparent"
+            border.width: 0
 
-            Repeater {
-                model: 7
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: Theme.styleRowDivider
+            }
 
-                Item {
-                    id: wd
-                    required property int index
-                    readonly property bool weekend: index >= 5
-                    width: weekdays.width / 7
-                    height: 16 * root.s
+            Row {
+                anchors.fill: parent
 
-                    Text {
-                        anchors.centerIn: parent
-                        text: root.loc.standaloneDayName((wd.index + 1) % 7, Locale.NarrowFormat)
-                        color: wd.weekend ? Theme.faint : Theme.dim
-                        font.family: Theme.font
-                        font.pixelSize: 9 * root.s
-                        font.weight: Font.Medium
-                        font.letterSpacing: 0.5 * root.s
+                Repeater {
+                    model: 7
+
+                    Item {
+                        id: wd
+                        required property int index
+                        readonly property bool weekend: index >= 5
+                        width: parent.width / 7
+                        height: parent.height
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: root.loc.standaloneDayName((wd.index + 1) % 7, Locale.NarrowFormat)
+                            textFormat: Text.PlainText
+                            color: wd.weekend ? Theme.accentText : Theme.mutedText
+                            font.family: Theme.font
+                            font.pixelSize: Theme.px(9.5, root.s, 9)
+                            font.weight: Font.Bold
+                            font.letterSpacing: 0.4 * root.s
+                        }
                     }
                 }
             }
@@ -590,7 +649,7 @@ PillSurface {
 
         Grid {
             id: grid
-            y: weekdays.y + weekdays.height + 4 * root.s
+            y: weekdays.y + weekdays.height + 6 * root.s
             anchors.left: parent.left
             anchors.right: parent.right
             columns: 7
@@ -622,49 +681,44 @@ PillSurface {
 
                     Rectangle {
                         anchors.centerIn: parent
-                        width: 22 * root.s
+                        width: 25 * root.s
                         height: 22 * root.s
-                        radius: Motion.rSmall * root.s
-                        color: cellArea.containsMouse && cell.inMonth && !cell.current
-                            ? Qt.rgba(0.94, 0.88, 0.84, 0.04) : "transparent"
-                    }
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 24 * root.s
-                        height: 24 * root.s
-                        radius: Motion.rSmall * root.s
-                        visible: cell.current || cell.sel
-                        color: cell.sel && !cell.current ? Qt.alpha(Theme.vermLit, 0.12) : Theme.frameBg
-                        border.width: 1
-                        border.color: cell.selEdge ? Qt.alpha(Theme.vermLit, 0.55)
-                            : (cell.sel ? Qt.alpha(Theme.vermLit, 0.22) : Theme.frameBorder)
+                        radius: width / 2
+                        color: cell.current ? (Theme.studio ? Theme.accentFill : "transparent")
+                            : (cell.sel ? Qt.alpha(Theme.onGlow, 0.16)
+                                : (cellArea.containsMouse && cell.inMonth ? Theme.styleHoverBg : "transparent"))
+                        border.width: cell.current ? (Theme.studio ? 0 : 1.5) : (cell.selEdge ? 1.5 : (cell.sel ? 1 : 0))
+                        border.color: cell.current || cell.selEdge ? Theme.onGlow
+                            : (cell.sel ? Qt.alpha(Theme.onGlow, 0.30) : "transparent")
+                        Behavior on color { ColorAnimation { duration: Motion.fast } }
                     }
 
                     Text {
+                        id: dayNumber
                         anchors.centerIn: parent
+                        anchors.verticalCenterOffset: cell.hasEvent ? -2 * root.s : 0
                         text: cell.inMonth ? cell.dayNum : cell.ghostNum
+                        textFormat: Text.PlainText
                         color: cell.inMonth
-                            ? (cell.current ? Theme.todayWarm
-                                : (cell.hasEvent ? Theme.flameGlow
-                                    : (cell.weekend ? Theme.subtle : Theme.cream)))
-                            : Theme.ghost
-                        opacity: cell.inMonth && !cell.current && !cell.weekend && !cell.hasEvent ? 0.85 : 1.0
+                            ? (cell.current ? (Theme.studio ? Theme.accentFillInk : Theme.primaryText)
+                                : (cell.weekend ? Theme.secondaryText : Theme.primaryText))
+                            : Theme.disabledText
+                        opacity: cell.inMonth ? 1 : 0.45
                         font.family: Theme.font
                         font.pixelSize: 11 * root.s
-                        font.weight: cell.current || cell.hasEvent ? Font.DemiBold : Font.Normal
+                        font.weight: cell.current || cell.hasEvent || cell.sel ? Font.DemiBold : Font.Normal
                         font.features: { "tnum": 1 }
                     }
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.top: parent.verticalCenter
-                        anchors.topMargin: 9 * root.s
-                        visible: cell.hasEvent && !cell.current
-                        width: 3 * root.s
-                        height: 3 * root.s
+                        anchors.top: dayNumber.bottom
+                        anchors.topMargin: root.s
+                        visible: cell.hasEvent
+                        width: Math.max(3, 4 * root.s)
+                        height: width
                         radius: width / 2
-                        color: Theme.flameGlow
+                        color: cell.current ? Theme.accentContainerInk : Theme.onGlow
                     }
 
                     MouseArea {
@@ -686,10 +740,11 @@ PillSurface {
             anchors.top: grid.bottom
             anchors.topMargin: 6 * root.s
             visible: root.pickingEnd
-            text: "click the end day"
-            color: Theme.flameGlow
+            text: "Click the end day"
+            textFormat: Text.PlainText
+            color: Theme.accentText
             font.family: Theme.font
-            font.pixelSize: 9 * root.s
+            font.pixelSize: Theme.px(9.5, root.s, 9)
             font.weight: Font.DemiBold
             font.letterSpacing: 0.4 * root.s
         }
@@ -709,34 +764,24 @@ PillSurface {
     }
 
     Rectangle {
-        id: editorSeam
-        anchors.left: gridPane.right
-        anchors.leftMargin: root.gutter / 2
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: 1
-        color: Theme.hair
-        visible: root.editorShown
-        opacity: editor.opacity
-    }
-
-    Item {
         id: editor
         anchors.left: gridPane.right
         anchors.leftMargin: root.gutter
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: root.editorShown ? root.editorW : 0
+        radius: Theme.styleGroupRadius * root.s
+        color: Theme.styleGroupBg
+        border.width: Theme.studio ? 0 : 1
+        border.color: Theme.hairSoft
         clip: true
         visible: width > 1
         opacity: root.editorShown ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard } }
 
-        /** Events covering the picked day (a span's start), empty until a day is picked. */
         readonly property var dayEvents: root.selectedDate.length > 0
             ? Events.forDate(root.selectedDate) : []
 
-        /** Single day reads "Mon 9 Jun"; a span reads its range. */
         readonly property string heading: {
             if (root.selectedDate.length === 0)
                 return "";
@@ -749,21 +794,13 @@ PillSurface {
             ? root.fmtDay(root.selectedDate, false)
             : root.fmtSpan(root.rangeLo, root.rangeHi)
 
-        /** "allday" (default) hides the time fields; "timed" reveals start/end. */
         property string mode: "allday"
         property string startVal: ""
         property string endVal: ""
         property string titleVal: ""
-
-        /**
-         * recur is "" / "month" / "year". It suggests yearly by itself once the
-         * title reads like a birthday and then stays as the user left it after they
-         * work the Repeat toggle by hand (recurManual).
-         */
         property string recur: ""
         property bool recurManual: false
 
-        /** Suggest yearly for a birthday title, unless the user already chose. */
         function autoRecur() {
             if (!recurManual)
                 recur = Events.isBirthday(titleVal) ? "year" : "";
@@ -780,13 +817,11 @@ PillSurface {
             titleField.text = "";
         }
 
-        /** A time is kept only when it reads as HH:MM, otherwise it drops to an all-day blank. */
         function cleanTime(t) {
             var v = t.trim();
             return /^\d{1,2}:\d{2}$/.test(v) ? v : "";
         }
 
-        /** Add the form's event when a title is set, then reset the inputs. */
         function commit() {
             if (titleVal.trim().length === 0)
                 return;
@@ -805,27 +840,28 @@ PillSurface {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
+            anchors.margins: 12 * root.s
             spacing: 8 * root.s
 
             Text {
                 width: parent.width
                 text: editor.heading
-                color: Theme.cream
+                textFormat: Text.PlainText
+                color: Theme.primaryText
                 font.family: Theme.font
-                font.pixelSize: 12 * root.s
-                font.weight: Font.DemiBold
+                font.pixelSize: Theme.px(11.5, root.s, 10.5)
+                font.weight: Font.Bold
                 font.capitalization: Font.AllUppercase
-                font.letterSpacing: 0.8 * root.s
+                font.letterSpacing: 0.9 * root.s
                 elide: Text.ElideRight
             }
 
             Rectangle {
                 width: parent.width
                 height: 1
-                color: Theme.hair
+                color: Theme.hairSoft
             }
 
-            /** Capped so a day stacked with events scrolls instead of growing the surface. */
             Item {
                 width: parent.width
                 height: edFlick.height
@@ -833,7 +869,7 @@ PillSurface {
                 Flickable {
                     id: edFlick
                     width: parent.width
-                    height: Math.min(edList.implicitHeight, 230 * root.s)
+                    height: Math.min(edList.implicitHeight, 210 * root.s)
                     contentHeight: edList.implicitHeight
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
@@ -846,12 +882,12 @@ PillSurface {
 
                         Text {
                             visible: editor.dayEvents.length === 0
-                            text: "Nothing yet"
-                            color: Theme.faint
+                            text: "No events for this day"
+                            textFormat: Text.PlainText
+                            color: Theme.mutedText
                             font.family: Theme.font
-                            font.pixelSize: 11 * root.s
+                            font.pixelSize: Theme.px(10.5, root.s, 9.5)
                             font.weight: Font.Medium
-                            font.italic: true
                         }
 
                         Repeater {
@@ -863,9 +899,10 @@ PillSurface {
                                 width: edList.width
                                 height: evBody.implicitHeight + 12 * root.s
                                 radius: Motion.rSmall * root.s
-                                color: evArea.hovered ? Theme.frameBg : "transparent"
+                                color: evArea.hovered ? Theme.frameBg : Qt.alpha(Theme.cream, 0.03)
+                                border.width: 1
+                                border.color: Theme.hairSoft
 
-                                /** "all day" or "09:00–10:00", a date span when multi-day, "every year" when recurring. */
                                 readonly property string meta: {
                                     var datePart = "";
                                     if (evRow.modelData.endDate && evRow.modelData.endDate.length > 0)
@@ -895,21 +932,23 @@ PillSurface {
 
                                     Text {
                                         text: evRow.modelData.text
+                                        textFormat: Text.PlainText
                                         width: parent.width
-                                        color: Theme.cream
+                                        color: Theme.primaryText
                                         font.family: Theme.font
-                                        font.pixelSize: 11 * root.s
-                                        font.weight: Font.Medium
+                                        font.pixelSize: Theme.px(11, root.s, 10)
+                                        font.weight: Font.DemiBold
                                         wrapMode: Text.Wrap
                                         maximumLineCount: 4
                                         elide: Text.ElideRight
                                     }
                                     Text {
                                         text: evRow.meta
+                                        textFormat: Text.PlainText
                                         width: parent.width
-                                        color: Theme.flameGlow
+                                        color: Theme.accentText
                                         font.family: Theme.font
-                                        font.pixelSize: 9 * root.s
+                                        font.pixelSize: Theme.px(9.5, root.s, 9)
                                         font.weight: Font.DemiBold
                                         font.features: { "tnum": 1 }
                                         wrapMode: Text.Wrap
@@ -925,14 +964,14 @@ PillSurface {
                                     anchors.topMargin: 7 * root.s
                                     width: 16 * root.s
                                     height: 16 * root.s
-                                    opacity: evArea.hovered ? 1 : 0.32
+                                    opacity: evArea.hovered ? 1 : 0.45
                                     Behavior on opacity { NumberAnimation { duration: Motion.fast } }
 
                                     GlyphIcon {
                                         anchors.fill: parent
                                         name: "close"
-                                        color: delArea.containsMouse ? Theme.vermLit : Theme.iconDim
-                                        stroke: 1.6
+                                        color: delArea.containsMouse ? Theme.danger : Theme.iconDim
+                                        stroke: 1.7
                                     }
 
                                     MouseArea {
@@ -949,84 +988,60 @@ PillSurface {
                     }
                 }
 
-                WheelScroller {
-                    anchors.fill: parent
-                    s: root.s
-                    flick: edFlick
-                }
+                ScrollCue { flick: edFlick; s: root.s }
+                WheelScroller { anchors.fill: parent; s: root.s; flick: edFlick }
             }
 
             Rectangle {
                 width: parent.width
                 height: 1
-                color: Theme.hair
+                color: Theme.hairSoft
             }
 
             Row {
                 width: parent.width
-                spacing: 8 * root.s
+                spacing: 6 * root.s
 
-                Item {
-                    width: parent.width - addBtn.width - 8 * root.s
+                Rectangle {
+                    width: parent.width - addBtn.width - 6 * root.s
                     height: 28 * root.s
+                    radius: Motion.rSmall * root.s
+                    color: Theme.frameBg
+                    border.width: titleField.activeFocus ? 1.5 : 1
+                    border.color: titleField.activeFocus ? Qt.alpha(Theme.focusRing, 0.72) : Theme.hairSoft
 
                     TextField {
                         id: titleField
                         anchors.fill: parent
+                        anchors.leftMargin: 8 * root.s
+                        anchors.rightMargin: 8 * root.s
                         background: null
                         padding: 0
-                        leftPadding: 2 * root.s
                         verticalAlignment: TextInput.AlignVCenter
-                        color: Theme.cream
+                        color: Theme.primaryText
                         font.family: Theme.font
-                        font.pixelSize: 13 * root.s
-                        placeholderText: "what's on"
-                        placeholderTextColor: Theme.faint
+                        font.pixelSize: Theme.px(11.5, root.s, 10.5)
+                        placeholderText: "Add event…"
+                        placeholderTextColor: Theme.mutedText
                         selectByMouse: true
-                        selectionColor: Theme.verm
+                        selectionColor: Theme.accentContainer
+                        selectedTextColor: Theme.accentContainerInk
                         onTextChanged: { editor.titleVal = text; editor.autoRecur(); }
                         Keys.onReturnPressed: editor.commit()
                     }
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: Theme.faint
-                        opacity: titleField.activeFocus ? 0.7 : 0.2
-                        Behavior on opacity { NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard } }
-                    }
                 }
 
-                Rectangle {
+                ActionButton {
                     id: addBtn
                     anchors.verticalCenter: parent.verticalCenter
+                    s: root.s
+                    compact: true
                     width: 28 * root.s
                     height: 28 * root.s
-                    radius: Motion.rSmall * root.s
-                    readonly property bool armed: editor.titleVal.trim().length > 0
-                    color: addArea.containsMouse && armed ? Qt.alpha(Theme.vermLit, 0.22)
-                        : (armed ? Qt.alpha(Theme.vermLit, 0.12) : Theme.frameBg)
-                    border.width: 1
-                    border.color: armed ? Qt.alpha(Theme.vermLit, 0.5) : Theme.frameBorder
-                    Behavior on color { ColorAnimation { duration: Motion.fast } }
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "+"
-                        color: addBtn.armed ? Theme.vermLit : Theme.iconDim
-                        font.family: Theme.font
-                        font.pixelSize: 18 * root.s
-                        font.weight: Font.Medium
-                    }
-
-                    MouseArea {
-                        id: addArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: editor.commit()
-                    }
+                    text: "+"
+                    variant: editor.titleVal.trim().length > 0 ? "primary" : "secondary"
+                    enabled: editor.titleVal.trim().length > 0
+                    onClicked: editor.commit()
                 }
             }
 
@@ -1042,74 +1057,68 @@ PillSurface {
 
             Row {
                 width: parent.width
-                spacing: 8 * root.s
+                spacing: 6 * root.s
                 visible: editor.mode === "timed"
 
-                Item {
-                    width: (parent.width - 8 * root.s) / 2
+                Rectangle {
+                    width: (parent.width - 6 * root.s) / 2
                     height: 26 * root.s
+                    radius: Motion.rSmall * root.s
+                    color: Theme.frameBg
+                    border.width: startField.activeFocus ? 1.5 : 1
+                    border.color: startField.activeFocus ? Qt.alpha(Theme.focusRing, 0.72) : Theme.hairSoft
 
                     TextField {
                         id: startField
                         anchors.fill: parent
+                        anchors.leftMargin: 7 * root.s
+                        anchors.rightMargin: 7 * root.s
                         background: null
                         padding: 0
-                        leftPadding: 2 * root.s
                         verticalAlignment: TextInput.AlignVCenter
-                        color: Theme.cream
+                        color: Theme.primaryText
                         font.family: Theme.font
-                        font.pixelSize: 13 * root.s
+                        font.pixelSize: Theme.px(11, root.s, 10)
                         font.features: { "tnum": 1 }
                         placeholderText: "09:00"
-                        placeholderTextColor: Theme.faint
+                        placeholderTextColor: Theme.mutedText
                         inputMethodHints: Qt.ImhPreferNumbers
                         selectByMouse: true
-                        selectionColor: Theme.verm
+                        selectionColor: Theme.accentContainer
+                        selectedTextColor: Theme.accentContainerInk
                         onTextChanged: editor.startVal = text
                         Keys.onReturnPressed: editor.commit()
                     }
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: Theme.faint
-                        opacity: startField.activeFocus ? 0.7 : 0.2
-                        Behavior on opacity { NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard } }
-                    }
                 }
 
-                Item {
-                    width: (parent.width - 8 * root.s) / 2
+                Rectangle {
+                    width: (parent.width - 6 * root.s) / 2
                     height: 26 * root.s
+                    radius: Motion.rSmall * root.s
+                    color: Theme.frameBg
+                    border.width: endField.activeFocus ? 1.5 : 1
+                    border.color: endField.activeFocus ? Qt.alpha(Theme.focusRing, 0.72) : Theme.hairSoft
 
                     TextField {
                         id: endField
                         anchors.fill: parent
+                        anchors.leftMargin: 7 * root.s
+                        anchors.rightMargin: 7 * root.s
                         background: null
                         padding: 0
-                        leftPadding: 2 * root.s
                         verticalAlignment: TextInput.AlignVCenter
-                        color: Theme.cream
+                        color: Theme.primaryText
                         font.family: Theme.font
-                        font.pixelSize: 13 * root.s
+                        font.pixelSize: Theme.px(11, root.s, 10)
                         font.features: { "tnum": 1 }
                         placeholderText: "until"
-                        placeholderTextColor: Theme.faint
+                        placeholderTextColor: Theme.mutedText
                         inputMethodHints: Qt.ImhPreferNumbers
                         selectByMouse: true
-                        selectionColor: Theme.verm
+                        selectionColor: Theme.accentContainer
+                        selectedTextColor: Theme.accentContainerInk
                         onTextChanged: editor.endVal = text
                         Keys.onReturnPressed: editor.commit()
-                    }
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: Theme.faint
-                        opacity: endField.activeFocus ? 0.7 : 0.2
-                        Behavior on opacity { NumberAnimation { duration: Motion.standard; easing.type: Motion.easeStandard } }
                     }
                 }
             }
@@ -1118,8 +1127,8 @@ PillSurface {
                 s: root.s
                 options: [
                     { label: "Once", value: "" },
-                    { label: "Monthly", value: "month" },
-                    { label: "Yearly", value: "year" }
+                    { label: "Month", value: "month" },
+                    { label: "Year", value: "year" }
                 ]
                 value: editor.recur
                 onPicked: (v) => {
@@ -1132,86 +1141,66 @@ PillSurface {
                 }
             }
 
-            /**
-             * Span control: the chip shows the day or range, the button arms the
-             * grid so the next day click closes a span (the under-grid hint and
-             * range tint guide it), and ✕ drops a set span back to a single day.
-             * Hidden for a recurring entry, which is a single repeating day.
-             */
             Row {
                 width: parent.width
-                spacing: 8 * root.s
+                spacing: 6 * root.s
                 visible: editor.recur === ""
 
                 Rectangle {
                     id: spanChip
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - extendBtn.width - clearSpan.width - 16 * root.s
-                    height: 28 * root.s
+                    width: parent.width - extendBtn.width - clearSpan.width - (clearSpan.visible ? 12 : 6) * root.s
+                    height: 24 * root.s
                     radius: Motion.rSmall * root.s
                     color: Theme.frameBg
                     border.width: 1
-                    border.color: Theme.frameBorder
+                    border.color: Theme.hairSoft
 
                     Row {
                         anchors.left: parent.left
-                        anchors.leftMargin: 9 * root.s
+                        anchors.leftMargin: 7 * root.s
+                        anchors.right: parent.right
+                        anchors.rightMargin: 6 * root.s
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 7 * root.s
+                        spacing: 6 * root.s
 
                         Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 9 * root.s
-                            height: 9 * root.s
-                            radius: 3 * root.s
-                            color: Theme.flameGlow
+                            width: 6 * root.s
+                            height: 6 * root.s
+                            radius: width / 2
+                            color: Theme.onGlow
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(0, parent.width - 12 * root.s)
+                            elide: Text.ElideRight
                             text: editor.spanLabel
-                            color: root.selEndDate.length > 0 ? Theme.cream : Theme.subtle
+                            textFormat: Text.PlainText
+                            color: root.selEndDate.length > 0 ? Theme.primaryText : Theme.secondaryText
                             font.family: Theme.font
-                            font.pixelSize: 11 * root.s
+                            font.pixelSize: Theme.px(10, root.s, 9.5)
                             font.weight: Font.Medium
                             font.features: { "tnum": 1 }
                         }
                     }
                 }
 
-                Rectangle {
+                ActionButton {
                     id: extendBtn
                     anchors.verticalCenter: parent.verticalCenter
-                    readonly property bool armed: root.pickingEnd
-                    width: extendLabel.implicitWidth + 18 * root.s
-                    height: 28 * root.s
-                    radius: Motion.rSmall * root.s
-                    color: armed ? Qt.alpha(Theme.vermLit, 0.14) : Theme.frameBg
-                    border.width: 1
-                    border.color: armed ? Qt.alpha(Theme.vermLit, 0.5) : Theme.frameBorder
-                    Behavior on color { ColorAnimation { duration: Motion.fast } }
-
-                    Text {
-                        id: extendLabel
-                        anchors.centerIn: parent
-                        text: root.pickingEnd ? "pick…" : (root.selEndDate.length > 0 ? "edit" : "+ days")
-                        color: extendBtn.armed ? Theme.vermLit : Theme.dim
-                        font.family: Theme.font
-                        font.pixelSize: 10.5 * root.s
-                        font.weight: Font.Bold
-                        font.letterSpacing: 0.3 * root.s
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (root.pickingEnd) {
-                                root.pickingEnd = false;
-                                root.hoverDay = 0;
-                            } else {
-                                root.selEndDate = "";
-                                root.pickingEnd = true;
-                            }
+                    s: root.s
+                    compact: true
+                    active: root.pickingEnd
+                    text: root.pickingEnd ? "Pick…" : (root.selEndDate.length > 0 ? "Edit" : "+ Days")
+                    variant: "secondary"
+                    onClicked: {
+                        if (root.pickingEnd) {
+                            root.pickingEnd = false;
+                            root.hoverDay = 0;
+                        } else {
+                            root.selEndDate = "";
+                            root.pickingEnd = true;
                         }
                     }
                 }
@@ -1219,20 +1208,22 @@ PillSurface {
                 Item {
                     id: clearSpan
                     anchors.verticalCenter: parent.verticalCenter
-                    width: visible ? 16 * root.s : 0
-                    height: 16 * root.s
+                    width: visible ? 18 * root.s : 0
+                    height: 18 * root.s
                     visible: root.selEndDate.length > 0 && !root.pickingEnd
 
                     GlyphIcon {
-                        anchors.fill: parent
+                        anchors.centerIn: parent
+                        width: 14 * root.s
+                        height: 14 * root.s
                         name: "close"
-                        color: clearArea.containsMouse ? Theme.vermLit : Theme.iconDim
-                        stroke: 1.6
+                        color: clearArea.containsMouse ? Theme.danger : Theme.iconDim
+                        stroke: 1.7
                     }
                     MouseArea {
                         id: clearArea
                         anchors.fill: parent
-                        anchors.margins: -5 * root.s
+                        anchors.margins: -4 * root.s
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.selEndDate = ""

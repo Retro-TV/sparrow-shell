@@ -1056,13 +1056,13 @@ TestCase {
         const first = PaseoStatus.lastUsageRefresh;
         verify(first > 0);
         openPanel(old);                               // second display
-        PaseoStatus.viewers = 0;
-        openPanel(old);                               // reopened inside the cooldown
-        compare(PaseoStatus.lastUsageRefresh, first);
         PaseoStatus.lastUsageRefresh = 0;
         verify(!PaseoStatus.refreshUsage());          // one is still in flight
-        PaseoStatus.usageRefreshing = false;
         PaseoStatus.lastUsageRefresh = first;
+        PaseoStatus.viewers = 0;
+        verify(!PaseoStatus.usageRefreshing);         // closing stops the pending process
+        openPanel(old);                               // reopened inside the cooldown
+        compare(PaseoStatus.lastUsageRefresh, first);
 
         PaseoStatus.applyUsage("");                   // failure keeps the value, marked
         compare(PaseoStatus.usage[0].windows[0].usedPct, 40);
@@ -1092,6 +1092,65 @@ TestCase {
         openPanel(old);
         compare(PaseoStatus.lastUsageRefresh, 0);
         PaseoStatus.viewers = 0;
+    }
+
+    function test_paseo_usage_periodic_pinned() {
+        PaseoStatus.viewers = 0;
+        PaseoStatus.locked = false;
+        PaseoStatus.enabled = true;
+        PaseoStatus.lastUsageRefresh = 0;
+        PaseoStatus.usageRefreshing = false;
+        const now = Date.now();
+        openPanel(new Date(now).toISOString());
+        const due = PaseoStatus.usageAutoDueAt;
+        verify(due >= now + 300000);
+        compare(PaseoStatus.lastUsageRefresh, 0);
+        verify(!PaseoStatus.refreshUsageDue(due - 1));
+        verify(PaseoStatus.refreshUsageDue(due));
+        compare(PaseoStatus.lastUsageRefresh, due);
+        compare(PaseoStatus.usageAutoDueAt, due + 300000);
+        openPanel(new Date(now).toISOString());       // second monitor, same cadence
+        compare(PaseoStatus.usageAutoDueAt, due + 300000);
+        verify(!PaseoStatus.refreshUsageDue(due + 300000)); // in-flight guard
+        PaseoStatus.usageRefreshing = false;
+        PaseoStatus.applyUsage("");                   // failed refresh never drops last-known data
+        compare(PaseoStatus.usage[0].windows[0].usedPct, 40);
+        compare(PaseoStatus.usage[0].status, "error");
+        verify(!PaseoStatus.refreshUsageDue(due + 299999)); // no retry storm
+        verify(PaseoStatus.refreshUsageDue(due + 300000));
+        PaseoStatus.usageRefreshing = false;
+        const revision = PaseoStatus.usageRevision;
+        const fresh = new Date(due + 300000).toISOString();
+        PaseoStatus.applyUsage(JSON.stringify({ok:true, usage:[{
+            source:"Claude", status:"available", fetchedAt:fresh, windows:[{label:"Weekly",usedPct:45}]
+        }]}));
+        compare(PaseoStatus.usage[0].windows[0].usedPct, 45);
+        PaseoStatus.applyPayload(JSON.stringify({available:true,ok:true,detail:true,running:1,
+            usage:[],usageError:"timeout"}), revision); // status poll started before fresh usage
+        compare(PaseoStatus.running, 1);
+        compare(PaseoStatus.usage[0].status, "available");
+        compare(PaseoStatus.usage[0].windows[0].usedPct, 45);
+        PaseoStatus.applyPayload(JSON.stringify({available:true,ok:true,detail:true,usage:[{
+            source:"Claude",status:"error",fetchedAt:new Date(now).toISOString(),windows:[{label:"Weekly",usedPct:40}]
+        }]})); // even a later poll reporting an older cache cannot regress it
+        compare(PaseoStatus.usage[0].status, "available");
+        compare(PaseoStatus.usage[0].windows[0].usedPct, 45);
+        PaseoStatus.viewers = 1;
+        compare(PaseoStatus.usageAutoDueAt, due + 600000);
+        PaseoStatus.viewers = 0;
+        compare(PaseoStatus.usageAutoDueAt, 0);
+        verify(!PaseoStatus.refreshUsageDue(due + 900000));
+        openPanel(new Date().toISOString());
+        // Unlock/disable cannot leak late detail or schedule provider reads.
+        PaseoStatus.locked = true;
+        compare(PaseoStatus.usageAutoDueAt, 0);
+        compare(PaseoStatus.usage.length, 0);
+        verify(!PaseoStatus.refreshUsageDue(due + 900000));
+        PaseoStatus.applyUsage(JSON.stringify({ok:true,usage:[{source:"Claude",status:"available"}]}));
+        compare(PaseoStatus.usage.length, 0);
+        PaseoStatus.viewers = 0;
+        PaseoStatus.locked = false;
+        PaseoStatus.enabled = false;
     }
 
     function init() {

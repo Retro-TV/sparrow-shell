@@ -7,7 +7,8 @@ import Quickshell.Io
  * Optional, disabled-by-default backend for the local Paseo daemon.
  * With the panel closed it polls counts only, at most once a minute. While a
  * panel is open it also reads agents, pending approvals and usage; opening a
- * panel on old quota asks the providers once, at most once a minute. Actions run
+ * panel on old quota asks the providers once, then every five minutes while
+ * visible, with at least a minute between requests. Actions run
  * only on an explicit click. Nothing is read in detail, kept or
  * controllable while the session is locked.
  */
@@ -29,6 +30,12 @@ Singleton {
     property int usageCooldownMs: 60000
     property int usageTimeoutSeconds: 30
     property double lastUsageRefresh: 0
+    readonly property int usageAutoIntervalMs: 300000
+    property double usageAutoDueAt: 0
+    property int usageRequestGeneration: 0
+    // A detail poll begun before a newer usage result must not overwrite it.
+    property int usageRevision: 0
+    property int pollUsageRevision: 0
     /** Set by a closed-to-open change until the cached reading has arrived. */
     property bool usageCheckPending: false
     property alias usageRefreshing: usageProc.running
@@ -170,10 +177,17 @@ Singleton {
 
     onWantsDetailChanged: {
         detailGeneration++;
-        if (wantsDetail)
+        if (wantsDetail) {
+            usageCheckPending = true;
+            usageAutoDueAt = Date.now() + usageAutoIntervalMs;
             refresh();
-        else
+        } else {
+            usageCheckPending = false;
+            usageAutoDueAt = 0;
+            if (usageProc.running)
+                usageProc.running = false;
             clearDetail();
+        }
     }
 
     function refresh() {
@@ -188,24 +202,33 @@ Singleton {
         if (wantsDetail)
             command.push("--detail");
         pollGeneration = detailGeneration;
+        pollUsageRevision = usageRevision;
         statusProc.command = command;
         statusProc.running = true;
     }
 
     /** A failed or older reading never replaces a good one; it only marks it. */
     function mergeUsage(next, listFailed) {
-        if (listFailed && next.length === 0)
-            return usage.map(r => Object.assign({}, r, { status: "error",
-                lastKnown: r.status === "available" || r.lastKnown === true }));
-        return next.map(report => {
+        const merged = next.map(report => {
             const old = usage.find(r => r.source === report.source);
             if (!old || !(old.windows || []).length)
                 return report;
+            const oldTime = Date.parse(old.fetchedAt);
+            const newTime = Date.parse(report.fetchedAt);
+            if (Number.isFinite(oldTime) && Number.isFinite(newTime) && newTime < oldTime)
+                return old;
             if (report.status !== "available" || !(report.windows || []).length)
                 return Object.assign({}, old, { status: report.status === "available" ? "unknown" : report.status,
                     lastKnown: old.status === "available" || old.lastKnown === true });
-            return Date.parse(report.fetchedAt) < Date.parse(old.fetchedAt) ? old : report;
+            return Number.isFinite(oldTime) && !Number.isFinite(newTime) ? old : report;
         });
+        // A partial/failed refresh should not discard a last-known provider.
+        for (const old of usage) {
+            if (!next.some(r => r.source === old.source))
+                merged.push(Object.assign({}, old, { status: listFailed ? "error" : "unknown",
+                    lastKnown: old.status === "available" || old.lastKnown === true }));
+        }
+        return merged;
     }
 
     function usageIsOld() {
@@ -213,13 +236,25 @@ Singleton {
             || !(Date.now() - Date.parse(r.fetchedAt) <= usageCooldownMs));
     }
 
-    function refreshUsage() {
-        if (!wantsDetail || usageProc.running || Date.now() - lastUsageRefresh < usageCooldownMs)
+    function refreshUsage(now) {
+        if (now === undefined)
+            now = Date.now();
+        if (!wantsDetail || usageProc.running || now - lastUsageRefresh < usageCooldownMs)
             return false;
-        lastUsageRefresh = Date.now();
+        lastUsageRefresh = now;
+        usageAutoDueAt = now + usageAutoIntervalMs;
+        usageRequestGeneration = detailGeneration;
         usageProc.command = ["python3", helperPath, "usage", "--timeout", String(usageTimeoutSeconds)];
         usageProc.running = true;
         return true;
+    }
+
+    // Piggyback the existing detail timer. A single shared singleton owns the
+    // cadence regardless of how many displays have a pinned panel.
+    function refreshUsageDue(now) {
+        if (!wantsDetail || usageAutoDueAt <= 0 || now < usageAutoDueAt)
+            return false;
+        return refreshUsage(now);
     }
 
     function applyUsage(text) {
@@ -230,7 +265,8 @@ Singleton {
         if (!wantsDetail)
             return;
         const good = !!(data && data.ok);
-        usage = mergeUsage(good ? (data.usage || []) : [], !good);
+        usage = mergeUsage(good && Array.isArray(data.usage) ? data.usage : [], !good);
+        usageRevision++;
     }
 
     /** One helper process per call, so a late reply can only reach its own callback. */
@@ -382,7 +418,7 @@ Singleton {
         return Math.max(0, parseInt(value || 0, 10) || 0);
     }
 
-    function applyPayload(text) {
+    function applyPayload(text, usageRevisionAtStart) {
         polled = true;
         let data = null;
         try {
@@ -427,8 +463,10 @@ Singleton {
             activityDetailsPartial = !!data.activityDetailsPartial;
             permissions = data.permissions || [];
             morePermissions = count(data.morePermissions);
-            usageError = data.usageError || "";
-            usage = mergeUsage(data.usage || [], usageError !== "");
+            if (usageRevisionAtStart === undefined || usageRevisionAtStart === usageRevision) {
+                usageError = data.usageError || "";
+                usage = mergeUsage(Array.isArray(data.usage) ? data.usage : [], usageError !== "");
+            }
             detailed = true;
             checkReview();
             if (usageCheckPending) {
@@ -443,7 +481,8 @@ Singleton {
         id: statusProc
         running: false
         stdout: StdioCollector {
-            onStreamFinished: if (root.enabled && !root.locked && root.pollGeneration === root.detailGeneration) root.applyPayload(this.text)
+            onStreamFinished: if (root.enabled && !root.locked && root.pollGeneration === root.detailGeneration)
+                root.applyPayload(this.text, root.pollUsageRevision)
         }
         onRunningChanged: if (!running && root.refreshQueued) {
             root.refreshQueued = false;
@@ -455,7 +494,7 @@ Singleton {
         id: usageProc
         running: false
         stdout: StdioCollector {
-            onStreamFinished: root.applyUsage(this.text)
+            onStreamFinished: if (root.usageRequestGeneration === root.detailGeneration) root.applyUsage(this.text)
         }
     }
 
@@ -487,6 +526,9 @@ Singleton {
             : Math.max(60000, root.pollIntervalMs)
         running: root.enabled && !root.locked
         repeat: true
-        onTriggered: root.refresh()
+        onTriggered: {
+            root.refresh();
+            root.refreshUsageDue(Date.now());
+        }
     }
 }

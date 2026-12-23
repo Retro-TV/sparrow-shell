@@ -1204,6 +1204,28 @@ TestCase {
         verify(!RemovableMedia.actionRunning);
     }
 
+    function test_removable_new_volume_keeps_explicit_selection() {
+        var vols = [{id:"u1", label:"External 1", mounted:false, canMount:true}];
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        RemovableMedia.showNext();
+        verify(RemovableMedia.interactiveOpen);
+        compare(RemovableMedia.activeDriveId, "u1");
+        // New mounted-first ordering must not change the selected action target.
+        vols.unshift({id:"u2", label:"External 2", mounted:true, canUnmount:true});
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        compare(RemovableMedia.activeDriveId, "u1");
+        verify(RemovableMedia.interactiveOpen);
+        compare(RemovableMedia.activeDrive.canMount, true);
+        // If a selected disk disappears and a new one appears, it is only an
+        // automatic notification, never an unsolicited modal replacement.
+        vols = [{id:"u3", label:"Replacement", mounted:true, canUnmount:true}];
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        compare(RemovableMedia.activeDriveId, "u3");
+        verify(RemovableMedia.toastVisible);
+        verify(!RemovableMedia.interactiveOpen);
+        verify(!RemovableMedia.actionRunning);
+    }
+
     function test_removable_exact_card_action_and_scan_error_persistence() {
         var vols = [{id:"u1", label:"External", mounted:true, canUnmount:true, canEject:false}];
         RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));

@@ -205,12 +205,17 @@ Singleton {
         }
         drives = nextDrives;
         knownMountedIds = nextMounted;
+        var selectedStillPresent = nextDrives.some(function(d) { return d && d.id === activeDriveId; });
         if (!initialized) {
             initialized = true;
+        } else if (interactiveOpen && selectedStillPresent) {
+            // Do not jump the user's selected volume or change the action
+            // under their pointer when another volume is connected/mounted.
         } else if (!actionRunning && !lastError && (newlyMounted.length > 0 || newlyDetected.length > 0)) {
+            interactiveOpen = false;
             activeDriveId = newlyMounted || newlyDetected;
             toastVisible = true;
-        } else if (activeDriveId.length > 0 && !nextDrives.some(function(d) { return d && d.id === activeDriveId; })) {
+        } else if (activeDriveId.length > 0 && !selectedStillPresent) {
             dismissToast();
             activeDriveId = "";
         }

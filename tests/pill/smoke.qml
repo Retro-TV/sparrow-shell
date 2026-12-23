@@ -17,6 +17,7 @@ ShellRoot {
     property var drive
     property int failures: 0
     property int appClicks: 0
+    property bool otherInteractionOpen: false
     readonly property string shots: Quickshell.env("SPARROW_SHOTS")
 
     function check(condition, message) {
@@ -124,7 +125,7 @@ ShellRoot {
             MouseArea { anchors.fill: parent; onClicked: test.appClicks++ }
             StorageBackdrop {
                 anchors.fill: parent
-                enabled: CardHost.storageBackdropFor("A", a.mode, a.face)
+                enabled: CardHost.storageBackdropFor("A", a.mode, a.face, test.otherInteractionOpen)
                 pillRect: Qt.rect(a.x, a.y, a.width, a.height)
             }
             Pill { id: a; screenName: "A"; surface: ""; anchors.horizontalCenter: parent.horizontalCenter; y: 20; s: 1 }
@@ -416,6 +417,12 @@ ShellRoot {
                 check(!CardHost.storageBackdropFor("B", b.mode, b.face), "explicit storage backdrop is owner-only");
                 check(RemovableMedia.toastVisible, "explicit card stays open past timeout");
                 var before = appClicks;
+                otherInteractionOpen = true;
+                input.mouseClick(stageA, 20, 400);
+                check(appClicks === before + 1 && RemovableMedia.toastVisible,
+                    "an ordinary surface, tray or quick chooser elsewhere owns interaction; storage cannot steal it");
+                otherInteractionOpen = false;
+                before = appClicks;
                 RemovableMedia.actionRunning = true;
                 input.mouseClick(stageA, 20, 400);
                 check(appClicks === before + 1 && RemovableMedia.toastVisible, "pending operation remains visible and app click passes through");
@@ -442,6 +449,23 @@ ShellRoot {
             [650, () => {
                 check(b.mode === "card" && !RemovableMedia.interactiveOpen, "retargeted USB card becomes non-modal on other display");
                 check(!CardHost.storageBackdropFor("B", b.mode, b.face), "retarget cannot steal another display's app clicks");
+                RemovableMedia.dismissToast();
+                outputs();
+            }],
+            [650, () => click("removable-media")],
+            [650, () => {
+                check(CardHost.storageBackdropFor("A", a.mode, a.face), "explicit storage reopened before capture");
+                Cards.offer({kind:"screenshot", name:"Fixture.png", path:"/fixture", directory:"/"});
+                check(!RemovableMedia.interactiveOpen && CardHost.kind === "capture", "capture preemption loses storage modal ownership");
+                outputs({busy:true});
+            }],
+            [650, () => {
+                check(CardHost.output === "B", "preempting capture retargets");
+                Cards.dismiss(Cards.current.id);
+            }],
+            [650, () => {
+                check(b.mode === "card" && CardHost.kind === "storage", "storage returns after retargeted capture");
+                check(!CardHost.storageBackdropFor("B", b.mode, b.face), "storage cannot resurrect modality on capture target");
                 RemovableMedia.dismissToast();
                 outputs();
                 test.drives([]);

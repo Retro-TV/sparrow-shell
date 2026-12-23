@@ -24,8 +24,8 @@ Singleton {
     readonly property bool storageInteractive: kind === "storage" && RemovableMedia.interactiveOpen
         && !RemovableMedia.actionRunning && !RemovableMedia.busy && !RemovableMedia.lastError
 
-    function storageBackdropFor(screenName, mode, face) {
-        return storageInteractive && output !== "" && output === screenName
+    function storageBackdropFor(screenName, mode, face, otherInteractionOpen) {
+        return !otherInteractionOpen && storageInteractive && output !== "" && output === screenName
             && mode === "card" && face === "card";
     }
 
@@ -56,6 +56,10 @@ Singleton {
     }
 
     onKindChanged: {
+        // A capture/recap replacing the storage card may independently
+        // retarget to another output. Don't resurrect a modal behind it.
+        if (kind !== "storage")
+            RemovableMedia.interactiveOpen = false;
         if (kind !== "")
             shownKind = kind;
         sync();

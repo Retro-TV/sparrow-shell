@@ -566,7 +566,8 @@ ShellRoot {
             /** AI setup stays beside a terminal: no scrim, focus only on click. */
             readonly property bool sideBySide: surface === "ai-setup"
             readonly property bool storageModal: !monFullscreen && !ScreenRec.folderPickerOpen
-                && CardHost.storageBackdropFor(modelData.name, pill.mode, pill.face)
+                && CardHost.storageBackdropFor(modelData.name, pill.mode, pill.face,
+                    root.activeTray !== null || root.openSurface.length > 0 || ScreenRec.quickChoosing)
             readonly property bool modal: !ScreenRec.folderPickerOpen && !sideBySide
                 && (surfaceOpen || pill.quickChoosing || root.activeTray !== null
                     || root.peekMon === modelData.name || storageModal)

@@ -74,6 +74,13 @@
         input.mouseClick(mixer);
         input.wait(500);
         check(root.openSurface === "mixer" && !a.pinned, "a peek button never toggles the pin");
+        const mixerSurface = find(a, "mixerSurface");
+        const rail = find(mixerSurface, "faderFocusRail");
+        check(mixerSurface && !mixerSurface.keyboardNavigation && rail && rail.border.width === 0,
+            "mouse-opened mixer never shows initial keyboard outline");
+        input.keyClick(Qt.Key_Right);
+        check(mixerSurface.keyboardNavigation || rail.border.width > 0,
+            "genuine keyboard navigation lights a mixer target");
         root.close();
         input.wait(450);
 

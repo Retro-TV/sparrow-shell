@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import "Singletons"
 
 /**
@@ -8,8 +9,10 @@ import "Singletons"
  * Output/Input), passive dimming for passive capture/monitor streams, and
  * accessible labels without floating name overlays.
  */
-Item {
+Control {
     id: root
+    background: null
+    padding: 0
 
     property real s: 1
     property string icon: ""
@@ -23,8 +26,13 @@ Item {
     property bool focused: false
     property bool passive: false
     property bool pointerFocus: false
+    property bool keyboardInteracting: false
     readonly property bool keyboardFocusVisible: activeFocus && !pointerFocus
-    onActiveFocusChanged: if (!activeFocus) pointerFocus = false
+        && (keyboardInteracting || focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason)
+    onActiveFocusChanged: if (!activeFocus) {
+        pointerFocus = false;
+        keyboardInteracting = false;
+    }
     Accessible.role: Accessible.Slider
     Accessible.name: root.tipTitle || root.subLabel || "Level"
     Accessible.description: root.tipDesc || root.secondaryLabel
@@ -33,9 +41,9 @@ Item {
     signal committed(real v)
 
     readonly property real clampedValue: isFinite(root.value) ? Math.max(0, Math.min(1, root.value)) : 0
-    readonly property bool hovered: dragArea.containsMouse || selfHover.hovered
+    readonly property bool levelHovered: dragArea.containsMouse || selfHover.hovered
     readonly property bool pressed: dragArea.pressed
-    readonly property bool lit: root.enabled && (focused || keyboardFocusVisible || hovered || pressed)
+    readonly property bool lit: root.enabled && (focused || keyboardFocusVisible || levelHovered || pressed)
     readonly property bool muted: {
         const lbl = (root.valueLabel || "").trim().toLowerCase();
         return lbl === "off" || lbl === "muted";
@@ -76,10 +84,10 @@ Item {
         root.committed(v);
     }
 
-    Keys.onUpPressed: (e) => { pointerFocus = false; step(2); e.accepted = true; }
-    Keys.onDownPressed: (e) => { pointerFocus = false; step(-2); e.accepted = true; }
-    Keys.onLeftPressed: (e) => { pointerFocus = false; step(-2); e.accepted = true; }
-    Keys.onRightPressed: (e) => { pointerFocus = false; step(2); e.accepted = true; }
+    Keys.onUpPressed: (e) => { pointerFocus = false; keyboardInteracting = true; step(2); e.accepted = true; }
+    Keys.onDownPressed: (e) => { pointerFocus = false; keyboardInteracting = true; step(-2); e.accepted = true; }
+    Keys.onLeftPressed: (e) => { pointerFocus = false; keyboardInteracting = true; step(-2); e.accepted = true; }
+    Keys.onRightPressed: (e) => { pointerFocus = false; keyboardInteracting = true; step(2); e.accepted = true; }
 
     Rectangle {
         id: focusRail
@@ -160,6 +168,7 @@ Item {
             }
             onPressed: (e) => {
                 root.pointerFocus = true;
+                root.keyboardInteracting = false;
                 root.forceActiveFocus(Qt.MouseFocusReason);
                 setFromY(e.y);
             }

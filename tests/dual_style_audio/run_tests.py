@@ -454,8 +454,8 @@ Window {
 
                 // Mixer card (fixed 214*s like Pill.qml)
                 Rectangle {
-                    width: Math.round(93 * Math.max(4, mixerSys.faderCount) * 0.85)
-                    height: Math.round(214 * 0.85)
+                    width: Math.round((Theme.studio ? 480 : 93 * Math.max(4, mixerSys.faderCount)) * mixerSys.s)
+                    height: mixerSys.preferredPanelHeight
                     radius: Theme.studio ? 15 : 13
                     color: Theme.studio ? "#171514" : "#1b1816"
                     border.width: 1
@@ -494,8 +494,8 @@ Window {
 
                 // Mixer Apps card
                 Rectangle {
-                    width: Math.round(93 * Math.max(4, mixerApps.faderCount) * 0.85)
-                    height: Math.round(214 * 0.85)
+                    width: Math.round((Theme.studio ? 480 : 93 * Math.max(4, mixerApps.faderCount)) * mixerApps.s)
+                    height: mixerApps.preferredPanelHeight
                     radius: Theme.studio ? 15 : 13
                     color: Theme.studio ? "#171514" : "#1b1816"
                     border.width: 1
@@ -508,7 +508,6 @@ Window {
                         open: true
                         active: true
                         appsView: true
-                        captureExpanded: true
                     }
                 }
 
@@ -576,18 +575,24 @@ Window {
         }
     }
 
-    /* Apps view: [playback, capture, capture expanded]. */
-    property var cases: [[1, 0, false], [2, 0, false], [3, 0, false], [5, 0, false], [9, 0, false],
-        [2, 2, false], [2, 2, true], [0, 1, false], [9, 3, true], [1, 0, false]]
+    /* Apps view: [playback, capture, capture selected]. */
+    property var cases: [[0,0,false], [1,0,false], [2,0,false], [0,1,true], [1,1,false], [1,1,true],
+        [9,0,false], [9,3,false], [9,3,true], [2,1,false]]
     property int caseIndex: 0
+    property int matrixIndex: 0
+    property bool capturingApps: false
+    property var matrix: [
+        ["classic",0.85], ["classic",1], ["classic",1.25],
+        ["studio",0.85], ["studio",1], ["studio",1.25]
+    ]
 
-    function appStreams(play, capture, expanded) {
+    function appStreams(play, capture, selectedCapture) {
         const list = [];
         for (let i = 0; i < play + capture; i++)
             list.push(mkNode({ isStream: true, type: i < play ? 1 : 2, name: "s" + i,
                 properties: { "application.name": "App " + i }, audio: mkAudio(0.5, false) }));
-        mixerApps.captureExpanded = expanded;
         Pipewire.nodes.values = list;
+        mixerApps.appsGroup = selectedCapture ? "capture" : "playback";
     }
 
     function find(item, name) {
@@ -601,30 +606,95 @@ Window {
         return null;
     }
 
-    function checkCentring() {
+    function checkAppList() {
+        if (capturingApps) return;
         const c = cases[caseIndex];
-        const row = find(mixerApps, "mixerAppsRow");
-        const view = row.parent.parent;
-        const label = c[0] + " playback, " + c[1] + " capture, " + (c[2] ? "expanded" : "collapsed");
-        const off = view.width - row.width >= 0 ? (row.x + row.width / 2) - view.width / 2 : row.x;
-        console.log("centring " + label + " view=" + view.width.toFixed(1) + " row=" + row.width.toFixed(1)
-            + " x=" + row.x.toFixed(1) + " content=" + view.contentWidth.toFixed(1));
-        assert(Math.abs(off) <= 0.5, "centred or left-anchored when overflowing: " + label);
-        assert(Math.abs(view.contentWidth - Math.max(view.width, row.width)) < 0.5, "content width: " + label);
-        assert(view.contentX >= -0.5 && view.contentX <= view.contentWidth - view.width + 0.5, "scroll position stays in bounds: " + label);
-        assert(mixerApps.playbackStreams.length === c[0] && mixerApps.captureStreams.length === c[1], "no stream lost: " + label);
-        if (row.width > view.width) {
-            view.contentX = view.contentWidth - view.width;
-            assert(view.contentX > 0, "overflow scrolls: " + label);
+        const view = find(mixerApps, "mixerAppsList");
+        const tabs = find(mixerApps, "mixerAppsTabs");
+        const playbackTab = find(mixerApps, "mixerPlaybackTab");
+        const captureTab = find(mixerApps, "mixerCaptureTab");
+        const scroll = find(mixerApps, "mixerAppsScrollbar");
+        const expected = c[2] ? c[1] : c[0];
+        const label = c[0] + " playback, " + c[1] + " capture, " + (c[2] ? "capture" : "playback");
+        assert(mixerApps.showApps && view.count === expected, "selected rows " + label);
+        assert(playbackTab.label === "Playback · " + c[0] && captureTab.label === "Capture · " + c[1], "visible correct counts " + label);
+        assert(playbackTab.enabled === (c[0]>0) && captureTab.enabled === (c[1]>0), "empty groups disabled");
+        assert(view.width <= mixerApps.width && view.contentWidth <= view.width+1, "no horizontal overflow");
+        assert(view.height === mixerApps.appVisibleRows * mixerApps.appRowHeight + (mixerApps.appVisibleRows - 1)*mixerApps.appRowGap, "whole row viewport");
+        assert(mixerApps.appVisibleRows === Math.max(1,Math.min(5,expected)), "max five complete rows");
+        assert(view.overflow === (expected>5), "overflow flag correct");
+        assert(!view.overflow || scroll.visible, "visible overflow scrollbar");
+        assert(mixerApps.playbackStreams.length === c[0] && mixerApps.captureStreams.length === c[1], "no stream lost");
+        assert(tabs.width < mixerApps.width, "fixed group tabs fit");
+        assert(view.y + view.height <= find(mixerApps, "mixerAppsArea").height+0.5,
+            "entire row viewport fits actual preferred panel geometry");
+        if (expected > 5) {
+            verifyAppScroll(view);
         }
-        const shown = caseIndex;
-        mixerApps.parent.grabToImage(res => res.saveToFile(win.shotDir + "/apps-" + shown + ".png"));
-        const next = ++caseIndex;
-        if (next === cases.length) {
-            Qt.quit();
-            return;
+        if (c[0] && c[1]) {
+            const other = c[2] ? playbackTab : captureTab;
+            input.mouseClick(other);
+            assert(mixerApps.effectiveAppsGroup === (c[2] ? "playback" : "capture"), "other group clickable");
+            const selectedTab = c[2] ? captureTab : playbackTab;
+            selectedTab.forceActiveFocus(Qt.TabFocusReason);
+            input.keyClick(Qt.Key_Space);
+            assert(mixerApps.effectiveAppsGroup === (c[2] ? "capture" : "playback"), "keyboard can restore selected group");
+            if (c[2]) {
+                const priorNodes = Pipewire.nodes.values;
+                Pipewire.nodes.values = priorNodes.filter(n => n.type === 1);
+                assert(mixerApps.effectiveAppsGroup === "playback", "capture selection falls back if capture disappears");
+                Pipewire.nodes.values = priorNodes;
+                mixerApps.selectAppsGroup("capture");
+            }
         }
-        appStreams(cases[next][0], cases[next][1], cases[next][2]);
+        if (expected > 0) {
+            const row = view.itemAtIndex(0);
+            if (row) {
+                const fader = find(row,"studioAudioFader");
+                const drag = find(fader,"levelDragArea");
+                const before = row.node.audio.volume;
+                input.mouseClick(drag, drag.width*0.8, drag.height/2);
+                assert(Math.abs(row.node.audio.volume-before)>0.01,"real app row volume works");
+                input.keyClick(Qt.Key_Space);
+                assert(row.node.audio.muted,"keyboard mute works from fader");
+                input.keyClick(Qt.Key_Space);
+                assert(!row.node.audio.muted,"keyboard unmute works");
+            }
+        }
+        const shown = matrixIndex + "-" + caseIndex;
+        capturingApps = true;
+        mixerApps.parent.grabToImage(res => {
+            res.saveToFile(win.shotDir + "/apps-" + shown + ".png");
+            capturingApps = false;
+            let next = ++caseIndex;
+            if (next === cases.length) {
+                caseIndex = 0;
+                next = 0;
+                if (++matrixIndex === matrix.length) {
+                    Qt.quit();
+                    return;
+                }
+                Theme.shellStyle = matrix[matrixIndex][0];
+                mixerApps.s = matrix[matrixIndex][1];
+            }
+            appStreams(cases[next][0], cases[next][1], cases[next][2]);
+        });
+    }
+
+    function verifyAppScroll(view) {
+        assert(mixerApps.focusAppRow(view.count - 1), "keyboard navigation to last row");
+        assert(view.currentIndex === view.count - 1 && view.contentY > 0, "last app reachable with keyboard scrolling");
+        view.positionViewAtBeginning();
+        mixerApps.focusAppRow(0);
+        assert(view.currentIndex === 0, "keyboard navigation back to first row");
+        input.keyClick(Qt.Key_PageDown);
+        assert(view.currentIndex >= mixerApps.appVisibleRows - 1 || view.contentY > 0, "PageDown scrolls the list");
+        view.positionViewAtBeginning();
+        input.mouseWheel(view, view.width / 2, view.height / 2, 0, -120);
+        input.wait(200);
+        assert(view.contentY > view.originY, "real wheel scroll reaches more rows");
+        view.positionViewAtBeginning();
+        mixerApps.focusAppRow(0);
     }
 
     function checkNames() {
@@ -701,14 +771,20 @@ Window {
         assert(mixerSys.streamKindLabel(mixerSys.captureStreams[0]) === "Desktop audio", "capture sink label mismatch");
         assert(mixerSys.streamKindLabel(mixerSys.passthroughStreams[0]) === "Passthrough", "passthrough label mismatch");
 
-        // Collapse passive capture behavior
-        mixerSys.captureExpanded = false;
-        assert(mixerSys.showCaptureSection === false, "capture section should collapse when playback streams exist");
+        // Passive capture streams retain classification; tabs replace blank collapsed sections.
+        assert(mixerSys.captureAndMonitorStreams.length === 4, "capture/passive models retained");
 
         // Real pointer interactions, keyboard focus, and slider tooltip removal.
         const verticalDrag = find(testVFader, "levelDragArea");
         const horizontalDrag = find(testHFader, "levelDragArea");
         const rail = find(testVFader, "faderFocusRail");
+        testVFader.forceActiveFocus(Qt.OtherFocusReason);
+        assert(!testVFader.keyboardFocusVisible && rail.border.width === 0,
+            "automatic focus on first-open is not keyboard navigation");
+        testHFader.forceActiveFocus(Qt.OtherFocusReason);
+        testVFader.forceActiveFocus(Qt.TabFocusReason);
+        assert(testVFader.keyboardFocusVisible && rail.border.width === 1,
+            "genuine Tab focus remains visible");
         assert(find(testVFader, "fixtureTooltip") === null, "vertical fader has no name tooltip");
         input.mousePress(verticalDrag, verticalDrag.width / 2, verticalDrag.height / 2);
         input.mouseMove(verticalDrag, verticalDrag.width / 2, verticalDrag.height / 3);
@@ -740,6 +816,25 @@ Window {
             "actual mixer slider stays free of mouse focus outline");
         assert(find(panelFader, "fixtureTooltip") === null, "actual mixer slider has no floating name text");
         Pipewire.defaultAudioSink.audio.volume = oldVolume;
+
+        if (!mixerSys.isStudio) {
+            const previousDisplays = Devices.ddcMonitors;
+            const system = find(mixerSys, "mixerSystemRow");
+            const faders = find(mixerSys, "mixerSystemFaders");
+            for (const scale of [0.85, 1, 1.25]) {
+                mixerSys.s = scale;
+                for (const n of [0,1,2,4]) {
+                    Devices.ddcMonitors = Array.from({length:n}, (_,i)=>({bus:String(i+1),label:"Display "+(i+1),brightness:65}));
+                    assert(mixerSys.faderCount === n + 2, "actual display + audio count");
+                    assert(Math.abs(faders.x+faders.width/2-system.width/2)<0.6,
+                        "centered actual system row at " + n + " displays scale " + scale);
+                    assert(faders.x>=-0.1 && faders.width<=system.width+0.1,
+                        "system controls fit actual viewport");
+                }
+            }
+            Devices.ddcMonitors = previousDisplays;
+            mixerSys.s = 0.85;
+        }
 
         // Fader clamping
         assert(testVFader.clampedValue === 0, "NaN should clamp to 0 in VFader");
@@ -817,10 +912,10 @@ Window {
             } else if (step === 4) {
                 Theme.shellStyle = "classic";
                 checkNames();
-                appStreams(1, 0, false);
+                appStreams(cases[0][0], cases[0][1], cases[0][2]);
                 step = 5;
             } else if (step === 5) {
-                checkCentring();
+                checkAppList();
             }
         }
     }
@@ -930,7 +1025,7 @@ class DualStyleAudioTest(unittest.TestCase):
             if shutil.which("dbus-run-session"):
                 cmd = ["dbus-run-session", "--"] + cmd
 
-            res = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=20)
+            res = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=35)
             log = res.stdout + res.stderr
             self.assertEqual(res.returncode, 0, log)
             self.assertNotIn("TEST_FAIL:", log, log)
@@ -938,10 +1033,11 @@ class DualStyleAudioTest(unittest.TestCase):
             for name in ("classic-85.png", "studio-85.png"):
                 rendered = shots / name
                 self.assertTrue(rendered.is_file() and rendered.stat().st_size > 0, name)
-                if output:
-                    destination = Path(output)
-                    destination.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(rendered, destination / name)
+            if output:
+                destination = Path(output)
+                destination.mkdir(parents=True, exist_ok=True)
+                for rendered in shots.glob("*.png"):
+                    shutil.copyfile(rendered, destination / rendered.name)
 
 
 if __name__ == "__main__":

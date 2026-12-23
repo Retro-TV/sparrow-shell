@@ -16,6 +16,7 @@ import "AudioDeviceLabels.js" as AudioDeviceLabels
  */
 PillSurface {
     id: root
+    objectName: "mixerSurface"
 
     readonly property bool isStudio: Theme.studio
     readonly property color groupBg: Theme.styleGroupBg
@@ -24,9 +25,15 @@ PillSurface {
 
     // Keep a compact viewport for the common case and scroll longer device lists.
     // Stock was 214; device captions and their secondary line need the extra room.
-    readonly property real preferredPanelHeight: !isStudio ? 240 * s
-        : Math.max(214 * s, Math.min(290 * s,
-            (mTop + mBottom + 6) * s + header.height + studioCol.implicitHeight))
+    readonly property real appRowHeight: Math.max(26, Math.round(30 * s))
+    readonly property real appRowGap: Math.round(4 * s)
+    readonly property int appVisibleRows: Math.max(1, Math.min(5, selectedAppStreams.length))
+    readonly property real appListHeight: appVisibleRows * appRowHeight + (appVisibleRows - 1) * appRowGap
+    readonly property real preferredPanelHeight: showApps
+        ? Math.max(132 * s, (mTop + mBottom + 26) * s + header.height
+            + appFilterRow.height + appListHeight)
+        : (!isStudio ? 240 * s : Math.max(214 * s, Math.min(290 * s,
+            (mTop + mBottom + 6) * s + header.height + studioCol.implicitHeight)))
 
     mTop: 13
     mLeft: 14
@@ -36,7 +43,7 @@ PillSurface {
     readonly property var sink: Pipewire.defaultAudioSink
     readonly property var source: Pipewire.defaultAudioSource
     property bool appsView: false
-    property bool captureExpanded: false
+    property string appsGroup: "playback"
 
     // Shared PipeWire stream classification using real node properties only.
     function nodeProps(node) {
@@ -167,8 +174,49 @@ PillSurface {
         && node.type !== PwNodeType.AudioInStream)
     readonly property var captureAndMonitorStreams: captureStreams.concat(passthroughStreams).concat(otherStreams)
     readonly property int streamCount: playbackStreams.length + captureAndMonitorStreams.length
-    readonly property bool showApps: appsView && streamCount > 0
-    readonly property bool showCaptureSection: captureExpanded || playbackStreams.length === 0
+    readonly property bool showApps: appsView
+    readonly property string effectiveAppsGroup: appsGroup === "capture"
+        ? (captureAndMonitorStreams.length || !playbackStreams.length ? "capture" : "playback")
+        : (playbackStreams.length || !captureAndMonitorStreams.length ? "playback" : "capture")
+    readonly property var selectedAppStreams: effectiveAppsGroup === "capture" ? captureAndMonitorStreams : playbackStreams
+
+    function selectAppsGroup(group) {
+        if (group === "playback" && playbackStreams.length > 0)
+            appsGroup = group;
+        else if (group === "capture" && captureAndMonitorStreams.length > 0)
+            appsGroup = group;
+    }
+    function normalizeAppsGroup() {
+        if (streamCount > 0 && appsGroup !== effectiveAppsGroup)
+            appsGroup = effectiveAppsGroup;
+    }
+    onPlaybackStreamsChanged: normalizeAppsGroup()
+    onCaptureAndMonitorStreamsChanged: normalizeAppsGroup()
+    onEffectiveAppsGroupChanged: {
+        if (appList) {
+            appList.currentIndex = -1;
+            appList.positionViewAtBeginning();
+        }
+    }
+    function focusAppRow(index) {
+        if (!showApps || selectedAppStreams.length === 0)
+            return false;
+        const i = Math.max(0, Math.min(selectedAppStreams.length - 1, index));
+        appList.currentIndex = i;
+        appList.positionViewAtIndex(i, ListView.Contain);
+        appList.forceLayout();
+        const item = appList.itemAtIndex(i);
+        if (item)
+            item.focusLevel(Qt.TabFocusReason);
+        else
+            Qt.callLater(() => {
+                if (root.active && root.showApps && appList.currentIndex === i) {
+                    const row = appList.itemAtIndex(i);
+                    if (row) row.focusLevel(Qt.TabFocusReason);
+                }
+            });
+        return true;
+    }
 
     readonly property var outputSinks: {
         void Pipewire.nodes.values;
@@ -295,15 +343,11 @@ PillSurface {
 
     property int focusIndex: -1
     property bool keyboardNavigation: false
-    readonly property bool focusVisualActive: keyboardNavigation || (!isStudio && hoverIndex >= 0)
+    readonly property bool focusVisualActive: keyboardNavigation
     readonly property bool backlightBrightnessAvailable: Backlight.present && Devices.brightnessctlAvailable
     readonly property int brightnessControlCount: Devices.ddcMonitors.length + (backlightBrightnessAvailable ? 1 : 0)
     readonly property bool multipleBrightnessControls: brightnessControlCount > 1
-    readonly property int faderCount: Math.max(4,
-        Devices.ddcMonitors.length
-        + (backlightBrightnessAvailable ? 1 : 0)
-        + (Devices.vibranceAvailable ? 1 : 0)
-        + 2)
+    readonly property int faderCount: classicDisplayCount + 2
     readonly property int classicDisplayCount: Devices.ddcMonitors.length
         + (backlightBrightnessAvailable ? 1 : 0)
         + (Devices.vibranceAvailable ? 1 : 0)
@@ -348,8 +392,11 @@ PillSurface {
     amePoint: focusTickPoint
 
     readonly property int hoverIndex: !isStudio && surfaceHovered && width > 0 && faders.length > 0
-        && hoverTracker.point.position.y >= classicSystemRow.y
-        ? Math.max(0, Math.min(faders.length - 1, Math.floor(hoverTracker.point.position.x / (width / faders.length))))
+        && !showApps && hoverTracker.point.position.y >= classicSystemRow.y + faderRow.y
+        && hoverTracker.point.position.x >= classicSystemRow.x + faderRow.x
+        && hoverTracker.point.position.x < classicSystemRow.x + faderRow.x + faderRow.width
+        ? Math.max(0, Math.min(faders.length - 1,
+            Math.floor((hoverTracker.point.position.x - classicSystemRow.x - faderRow.x) / classicSystemRow.colW)))
         : -1
     onHoverIndexChanged: if (hoverIndex >= 0 && !keyLatch.running) {
         keyboardNavigation = false;
@@ -372,12 +419,13 @@ PillSurface {
 
     onActiveChanged: {
         keyboardNavigation = false;
-        focusIndex = active ? 0 : -1;
+        focusIndex = -1;
         if (active)
             Qt.callLater(() => { if (root.active) root.refreshDeviceSnapshot(); });
         if (!active) {
             openPicker = "";
             appsView = false;
+            appsGroup = "playback";
         }
     }
 
@@ -390,8 +438,11 @@ PillSurface {
 
     function stepFocused(deltaPct, keyboardFeedback) {
         if (showApps)
-            return false;
+            return focusAppRow(appList.currentIndex < 0 ? 0
+                : appList.currentIndex + (deltaPct > 0 ? -1 : 1));
         keyboardNavigation = keyboardFeedback !== false;
+        if (focusIndex < 0)
+            focusIndex = 0;
         if (isStudio) {
             if (focusIndex === 0 && root.sink && root.sink.audio) {
                 root.sink.audio.volume = Math.max(0, Math.min(1, root.sink.audio.volume + deltaPct / 100));
@@ -582,6 +633,9 @@ PillSurface {
         property bool interactive: true
         property string tip: ""
         signal toggled()
+        Accessible.role: Accessible.Button
+        Accessible.name: mb.muted ? "Unmute" : "Mute"
+        Accessible.onPressAction: if (mb.interactive) mb.toggled()
 
         width: Math.max(20, 22 * root.s)
         height: Math.max(20, 22 * root.s)
@@ -627,6 +681,9 @@ PillSurface {
         property bool rowFocused: false
         property bool showPicker: false
         signal deviceRequested()
+        signal rowMoveRequested(int direction)
+        signal rowFocusGained()
+        function focusLevel(reason) { levelFader.forceActiveFocus(reason); }
 
         readonly property var audio: node && node.ready ? node.audio : null
         readonly property bool isMuted: audio ? audio.muted : false
@@ -635,7 +692,7 @@ PillSurface {
             : (isMuted ? "speaker-off" : "speaker")
 
         width: parent ? parent.width : 0
-        height: Math.max(22, 24 * root.s)
+        height: srow.stream ? root.appRowHeight : Math.max(22, 24 * root.s)
         opacity: srow.passive ? 0.72 : 1
 
 
@@ -655,10 +712,12 @@ PillSurface {
             anchors.left: muteBtn.right
             anchors.leftMargin: 6 * root.s
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(parent.width * 0.54, 178 * root.s)
+            width: srow.stream ? Math.min(parent.width * 0.40, 144 * root.s)
+                : Math.min(parent.width * 0.54, 178 * root.s)
             height: parent.height
 
             Row {
+                visible: !srow.stream
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
@@ -692,6 +751,36 @@ PillSurface {
                 }
             }
 
+            Column {
+                visible: srow.stream
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 0
+                Text {
+                    width: parent.width
+                    text: srow.primaryLabel
+                    textFormat: Text.PlainText
+                    color: srow.isMuted ? Theme.mutedText : Theme.primaryText
+                    font.family: Theme.font
+                    font.pixelSize: Theme.px(10.5, root.s, 9.5)
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                }
+                Text {
+                    visible: srow.secondaryLabel.length > 0
+                    width: parent.width
+                    text: srow.secondaryLabel
+                    textFormat: Text.PlainText
+                    color: Theme.secondaryText
+                    font.family: Theme.font
+                    font.pixelSize: Theme.px(9, root.s, 8)
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                }
+            }
+
             MouseArea {
                 anchors.fill: parent
                 enabled: srow.showPicker && !srow.stream
@@ -702,6 +791,7 @@ PillSurface {
         }
 
         HFader {
+            id: levelFader
             objectName: "studioAudioFader"
             anchors.left: labelWrap.right
             anchors.leftMargin: 8 * root.s
@@ -713,6 +803,12 @@ PillSurface {
             passive: srow.passive
             focused: srow.rowFocused
             accessibleName: srow.primaryLabel || "Volume"
+            accessibleDescription: srow.tipDesc || srow.secondaryLabel
+            rowNavigation: srow.stream
+            muteShortcut: true
+            onMoveRow: direction => srow.rowMoveRequested(direction)
+            onKeyboardFocusVisibleChanged: if (keyboardFocusVisible) srow.rowFocusGained()
+            onMuteRequested: if (srow.audio) srow.audio.muted = !srow.audio.muted
             value: srow.audio ? srow.audio.volume : 0
             valueLabel: !srow.audio ? "—" : (srow.isMuted ? "Muted" : Math.round(srow.audio.volume * 100) + "%")
             onMoved: v => { if (srow.audio) srow.audio.volume = v; }
@@ -837,7 +933,7 @@ PillSurface {
             // Segmented System | Apps · N tab control
             Rectangle {
                 id: tabBar
-                visible: root.streamCount > 0
+                visible: root.streamCount > 0 || root.showApps
                 anchors.verticalCenter: parent.verticalCenter
                 height: Math.max(19, Math.round((root.isStudio ? 21 : 20) * root.s))
                 width: tabRow.implicitWidth + 4 * root.s
@@ -915,6 +1011,8 @@ PillSurface {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 root.openPicker = "";
+                                if (!root.appsView)
+                                    root.appsGroup = root.playbackStreams.length > 0 ? "playback" : "capture";
                                 root.appsView = true;
                             }
                         }
@@ -1160,12 +1258,15 @@ PillSurface {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
 
-        readonly property real colW: width / Math.max(1, root.faderCount)
+        readonly property real colW: Math.min(112 * root.s, width / Math.max(1, root.faderCount))
+        readonly property real groupW: root.faderCount * colW
+        readonly property real groupX: (width - groupW) / 2
+        objectName: "mixerSystemRow"
 
         // Group captions
         Text {
             visible: root.classicDisplayCount > 0
-            x: 0
+            x: classicSystemRow.groupX
             width: root.classicDisplayCount * classicSystemRow.colW
             horizontalAlignment: Text.AlignHCenter
             text: "DISPLAYS"
@@ -1179,7 +1280,7 @@ PillSurface {
         }
 
         Text {
-            x: root.classicDisplayCount * classicSystemRow.colW
+            x: classicSystemRow.groupX + root.classicDisplayCount * classicSystemRow.colW
             width: 2 * classicSystemRow.colW
             horizontalAlignment: Text.AlignHCenter
             text: "AUDIO DEVICES"
@@ -1195,7 +1296,7 @@ PillSurface {
         // Hairline split between Displays and Audio Devices
         Rectangle {
             visible: root.classicDisplayCount > 0
-            x: root.classicDisplayCount * classicSystemRow.colW
+            x: classicSystemRow.groupX + root.classicDisplayCount * classicSystemRow.colW
             y: 12 * root.s
             width: 1
             height: parent.height - 20 * root.s
@@ -1206,10 +1307,11 @@ PillSurface {
             id: faderRow
             anchors.top: parent.top
             anchors.topMargin: 14 * root.s
-            anchors.left: parent.left
-            anchors.right: parent.right
+            x: classicSystemRow.groupX
+            width: classicSystemRow.groupW
             anchors.bottom: parent.bottom
             spacing: 0
+            objectName: "mixerSystemFaders"
 
             Repeater {
                 id: brRep
@@ -1310,139 +1412,182 @@ PillSurface {
         }
     }
 
-    // CLASSIC Apps view: vertical columns split into PLAYBACK | CAPTURE & MONITORS
-    Flickable {
-        id: classicAppsView
-        visible: !root.isStudio && root.showApps
+    // One Apps list for both visual styles. Separate counts are real
+    // controls, not headings that scroll away or empty collapsible columns.
+    component AppGroupTab: Control {
+        id: groupTab
+        property string group: ""
+        property string label: ""
+        property bool selected: false
+        activeFocusOnTab: enabled
+        padding: 0
+        implicitWidth: tabLabel.implicitWidth + 16 * root.s
+        implicitHeight: Math.max(20, Math.round(22 * root.s))
+        Accessible.role: Accessible.Button
+        Accessible.name: label
+        Accessible.checkable: true
+        Accessible.checked: selected
+        Accessible.onPressAction: if (enabled) root.selectAppsGroup(group)
+        background: Rectangle {
+            radius: root.isStudio ? height / 2 : 7 * root.s
+            color: groupTab.selected ? (root.isStudio ? Theme.accentFill : Qt.alpha(Theme.onGlow, 0.22))
+                : (groupTab.hovered && groupTab.enabled ? Theme.frameBg : "transparent")
+            border.width: groupTab.activeFocus && (groupTab.focusReason === Qt.TabFocusReason
+                || groupTab.focusReason === Qt.BacktabFocusReason) ? 1 : 0
+            border.color: Theme.focusRing
+        }
+        contentItem: Text {
+            id: tabLabel
+            text: groupTab.label
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            color: groupTab.selected ? (root.isStudio ? Theme.accentFillInk : Theme.cream)
+                : (groupTab.enabled ? Theme.secondaryText : Theme.mutedText)
+            opacity: groupTab.enabled ? 1 : 0.65
+            font.family: Theme.font
+            font.pixelSize: Theme.px(9.5, root.s, 9)
+            font.weight: groupTab.selected ? Font.DemiBold : Font.Medium
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            enabled: groupTab.enabled
+            onClicked: root.selectAppsGroup(groupTab.group)
+        }
+        Keys.onSpacePressed: { if (enabled) root.selectAppsGroup(group); }
+        Keys.onReturnPressed: { if (enabled) root.selectAppsGroup(group); }
+    }
+
+    Item {
+        id: appsArea
+        objectName: "mixerAppsArea"
+        visible: root.showApps
         anchors.top: divider.bottom
-        anchors.topMargin: 8 * root.s
+        anchors.topMargin: 6 * root.s
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        contentWidth: Math.max(width, classicStreams.width)
-        contentHeight: height
-        onContentWidthChanged: returnToBounds()
 
-        WheelHandler {
-            enabled: classicAppsView.contentWidth > classicAppsView.width
-            onWheel: event => classicAppsView.contentX = Math.max(0, Math.min(
-                classicAppsView.contentWidth - classicAppsView.width,
-                classicAppsView.contentX - (event.angleDelta.y || event.angleDelta.x) / 2))
+        Rectangle {
+            anchors.fill: appFilterRow
+            anchors.margins: -2 * root.s
+            radius: root.isStudio ? height / 2 : 8 * root.s
+            color: Theme.frameBg
+            border.width: root.isStudio ? 0 : 1
+            border.color: Theme.hairSoft
         }
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
-
         Row {
-            id: classicStreams
-            objectName: "mixerAppsRow"
-            x: Math.max(0, Math.round((classicAppsView.width - width) / 2))
-            height: parent.height
-            spacing: 4 * root.s
+            id: appFilterRow
+            objectName: "mixerAppsTabs"
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.leftMargin: 2 * root.s
+            spacing: 2 * root.s
+            AppGroupTab {
+                objectName: "mixerPlaybackTab"
+                group: "playback"
+                label: "Playback · " + root.playbackStreams.length
+                selected: root.effectiveAppsGroup === group
+                enabled: root.playbackStreams.length > 0
+            }
+            AppGroupTab {
+                objectName: "mixerCaptureTab"
+                group: "capture"
+                label: "Capture · " + root.captureAndMonitorStreams.length
+                selected: root.effectiveAppsGroup === group
+                enabled: root.captureAndMonitorStreams.length > 0
+            }
+        }
+        Text {
+            anchors.right: parent.right
+            anchors.verticalCenter: appFilterRow.verticalCenter
+            visible: appList.overflow
+            readonly property int first: Math.max(0, Math.min(root.selectedAppStreams.length - root.appVisibleRows,
+                Math.round((appList.contentY - appList.originY) / (root.appRowHeight + root.appRowGap))))
+            text: (first + 1) + "–" + Math.min(root.selectedAppStreams.length, first + root.appVisibleRows)
+                + " of " + root.selectedAppStreams.length
+            textFormat: Text.PlainText
+            color: Theme.mutedText
+            font.family: Theme.font
+            font.pixelSize: Theme.px(9, root.s, 8)
+            font.features: { "tnum": 1 }
+        }
 
-            Column {
-                visible: root.playbackStreams.length > 0
-                height: parent.height
-                spacing: 2 * root.s
-
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "PLAYBACK · " + root.playbackStreams.length
-                    textFormat: Text.PlainText
-                    color: Theme.mutedText
-                    font.family: Theme.font
-                    font.pixelSize: Theme.px(8.5, root.s, 8)
-                    font.weight: Font.DemiBold
-                    font.capitalization: Font.AllUppercase
-                    font.letterSpacing: 1.0 * root.s
-                }
-
-                Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    height: parent.height - 14 * root.s
-                    Repeater {
-                        model: root.playbackStreams
-                        AudioFader {
-                            required property var modelData
-                            node: modelData
-                            width: Math.max(60, 72 * root.s)
-                            height: parent.height
-                            stream: true
-                            passive: root.streamIsPassive(node)
-                            label: root.streamAppName(node)
-                            secLabel: root.streamSecondary(node)
-                            tip: root.streamFullTip(node)
-                        }
-                    }
+        ListView {
+            id: appList
+            objectName: "mixerAppsList"
+            anchors.top: appFilterRow.bottom
+            anchors.topMargin: 6 * root.s
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: root.appListHeight
+            spacing: root.appRowGap
+            clip: true
+            visible: root.selectedAppStreams.length > 0
+            model: root.showApps ? root.selectedAppStreams : []
+            currentIndex: -1
+            cacheBuffer: 8 * (root.appRowHeight + root.appRowGap)
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.VerticalFlick
+            snapMode: ListView.SnapToItem
+            readonly property bool overflow: root.selectedAppStreams.length > root.appVisibleRows
+            ScrollBar.vertical: ScrollBar {
+                id: appScrollbar
+                objectName: "mixerAppsScrollbar"
+                policy: appList.overflow ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                width: Math.max(8, 8 * root.s)
+                padding: 2 * root.s
+                minimumSize: 0.18
+                background: Rectangle { radius: width / 2; color: Theme.frameBorder }
+                contentItem: Rectangle {
+                    implicitWidth: 5 * root.s
+                    radius: width / 2
+                    color: Theme.accentText
+                    opacity: appScrollbar.pressed ? 1 : 0.9
                 }
             }
-
-            Rectangle {
-                visible: root.playbackStreams.length > 0 && root.captureAndMonitorStreams.length > 0
-                width: 1
-                height: parent.height - 12 * root.s
-                anchors.verticalCenter: parent.verticalCenter
-                color: Theme.hairSoft
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_PageDown)
+                    event.accepted = root.focusAppRow((currentIndex < 0 ? 0 : currentIndex) + root.appVisibleRows);
+                else if (event.key === Qt.Key_PageUp)
+                    event.accepted = root.focusAppRow((currentIndex < 0 ? 0 : currentIndex) - root.appVisibleRows);
+                else if (event.key === Qt.Key_Home)
+                    event.accepted = root.focusAppRow(0);
+                else if (event.key === Qt.Key_End)
+                    event.accepted = root.focusAppRow(root.selectedAppStreams.length - 1);
             }
 
-            Column {
-                visible: root.captureAndMonitorStreams.length > 0
-                height: parent.height
-                spacing: 2 * root.s
-
-                Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 6 * root.s
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "CAPTURE · " + root.captureAndMonitorStreams.length
-                        textFormat: Text.PlainText
-                        color: Theme.mutedText
-                        font.family: Theme.font
-                        font.pixelSize: Theme.px(8.5, root.s, 8)
-                        font.weight: Font.DemiBold
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 1.0 * root.s
-                    }
-                    Text {
-                        visible: root.playbackStreams.length > 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.captureExpanded ? "Hide ▾" : "Show ▸"
-                        textFormat: Text.PlainText
-                        color: Theme.secondaryText
-                        font.family: Theme.font
-                        font.pixelSize: Theme.px(8.5, root.s, 8)
-                        font.weight: Font.Medium
-                        MouseArea {
-                            anchors.fill: parent
-                            anchors.margins: -4 * root.s
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.captureExpanded = !root.captureExpanded
-                        }
-                    }
-                }
-
-                Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    visible: root.showCaptureSection
-                    height: parent.height - 14 * root.s
-                    Repeater {
-                        model: root.captureAndMonitorStreams
-                        AudioFader {
-                            required property var modelData
-                            node: modelData
-                            width: Math.max(60, 72 * root.s)
-                            height: parent.height
-                            stream: true
-                            capture: node.type === PwNodeType.AudioInStream
-                            passive: root.streamIsPassive(node)
-                            label: root.streamAppName(node)
-                            secLabel: root.streamSecondary(node)
-                            tip: root.streamFullTip(node)
-                        }
-                    }
+            delegate: StudioAudioRow {
+                id: appRow
+                required property var modelData
+                required property int index
+                objectName: "mixerAppRow"
+                width: appList.width - (appList.overflow ? 12 * root.s : 0)
+                node: modelData
+                stream: true
+                capture: node.type === PwNodeType.AudioInStream
+                passive: root.streamIsPassive(node)
+                primaryLabel: root.streamAppName(node)
+                secondaryLabel: root.streamSecondary(node)
+                tipDesc: root.streamFullTip(node)
+                onRowMoveRequested: direction => root.focusAppRow(index + direction)
+                onRowFocusGained: {
+                    appList.currentIndex = index;
+                    appList.positionViewAtIndex(index, ListView.Contain);
                 }
             }
+        }
+        Text {
+            anchors.top: appFilterRow.bottom
+            anchors.topMargin: 13 * root.s
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: root.selectedAppStreams.length === 0
+            text: "No active audio streams"
+            textFormat: Text.PlainText
+            color: Theme.mutedText
+            font.family: Theme.font
+            font.pixelSize: Theme.px(10, root.s, 9.5)
         }
     }
 
@@ -1451,7 +1596,7 @@ PillSurface {
     // ------------------------------------------------------------------
     Flickable {
         id: studioView
-        visible: root.isStudio
+        visible: root.isStudio && !root.showApps
         anchors.top: header.bottom
         anchors.topMargin: 6 * root.s
         anchors.left: parent.left
@@ -1620,141 +1765,7 @@ PillSurface {
                 }
             }
 
-            // Studio Apps: Playback tonal well
-            Rectangle {
-                visible: root.showApps && root.playbackStreams.length > 0
-                width: parent.width
-                height: playWellCol.implicitHeight + 12 * root.s
-                radius: 10 * root.s
-                color: root.groupBg
-                border.width: root.groupBorderWidth
-                border.color: root.groupBorder
 
-                Column {
-                    id: playWellCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 8 * root.s
-                    anchors.topMargin: 6 * root.s
-                    spacing: 2 * root.s
-
-                    Item {
-                        width: parent.width
-                        height: Math.max(13, 14 * root.s)
-                        Text {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Playback"
-                            textFormat: Text.PlainText
-                            color: Theme.secondaryText
-                            font.family: Theme.font
-                            font.pixelSize: Theme.px(9.5, root.s, 8.5)
-                            font.weight: Font.Medium
-                        }
-                        Text {
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: root.playbackStreams.length + (root.playbackStreams.length === 1 ? " active stream" : " active streams")
-                            textFormat: Text.PlainText
-                            color: Theme.mutedText
-                            font.family: Theme.font
-                            font.pixelSize: Theme.px(8.5, root.s, 8)
-                            font.features: { "tnum": 1 }
-                        }
-                    }
-
-                    Repeater {
-                        model: root.playbackStreams
-                        StudioAudioRow {
-                            required property var modelData
-                            node: modelData
-                            stream: true
-                            passive: root.streamIsPassive(node)
-                            primaryLabel: root.streamAppName(node)
-                            secondaryLabel: root.streamSecondary(node)
-                            tipDesc: root.streamFullTip(node)
-                        }
-                    }
-                }
-            }
-
-            // Studio Apps: Collapsible Capture & monitors tonal well
-            Rectangle {
-                visible: root.showApps && root.captureAndMonitorStreams.length > 0
-                width: parent.width
-                height: capWellCol.implicitHeight + 12 * root.s
-                radius: 10 * root.s
-                color: root.groupBg
-                border.width: root.groupBorderWidth
-                border.color: root.groupBorder
-
-                Column {
-                    id: capWellCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 8 * root.s
-                    anchors.topMargin: 6 * root.s
-                    spacing: 2 * root.s
-
-                    Item {
-                        width: parent.width
-                        height: Math.max(15, 16 * root.s)
-                        Text {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Capture & monitors (" + root.captureAndMonitorStreams.length + ")"
-                            textFormat: Text.PlainText
-                            color: Theme.secondaryText
-                            font.family: Theme.font
-                            font.pixelSize: Theme.px(9.5, root.s, 8.5)
-                            font.weight: Font.Medium
-                            font.features: { "tnum": 1 }
-                        }
-                        Text {
-                            visible: root.playbackStreams.length > 0
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: root.captureExpanded ? "Hide ▾" : "Show ▸"
-                            textFormat: Text.PlainText
-                            color: Theme.secondaryText
-                            font.family: Theme.font
-                            font.pixelSize: Theme.px(9, root.s, 8.5)
-                            font.weight: Font.Medium
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            enabled: root.playbackStreams.length > 0
-                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: root.captureExpanded = !root.captureExpanded
-                        }
-                    }
-
-                    Repeater {
-                        model: root.showCaptureSection ? root.captureAndMonitorStreams : []
-                        StudioAudioRow {
-                            id: capRow
-                            required property var modelData
-                            node: modelData
-                            stream: true
-                            capture: node.type === PwNodeType.AudioInStream
-                            passive: root.streamIsPassive(node)
-                            primaryLabel: root.streamAppName(node)
-                            secondaryLabel: root.streamSecondary(node)
-                            tipDesc: root.streamFullTip(node)
-                            clip: true
-                            visible: {
-                                void studioView.contentY;
-                                void studioView.height;
-                                void capRow.y;
-                                const topY = capRow.mapToItem(studioView, 0, 0).y;
-                                return topY + capRow.height > 0 && topY < studioView.height;
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 

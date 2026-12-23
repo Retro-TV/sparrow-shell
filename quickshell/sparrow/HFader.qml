@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import "Singletons"
 
 /**
@@ -7,8 +8,10 @@ import "Singletons"
  * focused, passive dimming for passive monitors, muted state, and a
  * fixed-width right-aligned tabular percentage readout.
  */
-Item {
+Control {
     id: root
+    background: null
+    padding: 0
 
     property real s: 1
     property real value: 0.5
@@ -19,14 +22,25 @@ Item {
     property bool passive: false
     property bool pointerFocus: false
     property string accessibleName: "Level"
+    property string accessibleDescription: ""
+    property bool rowNavigation: false
+    property bool muteShortcut: false
+    property bool keyboardInteracting: false
     readonly property bool keyboardFocusVisible: activeFocus && !pointerFocus
-    onActiveFocusChanged: if (!activeFocus) pointerFocus = false
+        && (keyboardInteracting || focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason)
+    onActiveFocusChanged: if (!activeFocus) {
+        pointerFocus = false;
+        keyboardInteracting = false;
+    }
     Accessible.role: Accessible.Slider
     Accessible.name: root.accessibleName
+    Accessible.description: root.accessibleDescription
 
     signal moved(real v)
     signal committed(real v)
     signal focusRequested()
+    signal moveRow(int direction)
+    signal muteRequested()
 
     readonly property bool isStudio: Theme.studio
     readonly property real clamped: isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
@@ -45,10 +59,27 @@ Item {
         root.committed(v);
     }
 
-    Keys.onLeftPressed: (e) => { pointerFocus = false; step(-2); e.accepted = true; }
-    Keys.onRightPressed: (e) => { pointerFocus = false; step(2); e.accepted = true; }
-    Keys.onDownPressed: (e) => { pointerFocus = false; step(-2); e.accepted = true; }
-    Keys.onUpPressed: (e) => { pointerFocus = false; step(2); e.accepted = true; }
+    Keys.onLeftPressed: (e) => { pointerFocus = false; keyboardInteracting = true; step(-2); e.accepted = true; }
+    Keys.onRightPressed: (e) => { pointerFocus = false; keyboardInteracting = true; step(2); e.accepted = true; }
+    Keys.onDownPressed: (e) => {
+        pointerFocus = false; keyboardInteracting = true;
+        if (rowNavigation) moveRow(1); else step(-2);
+        e.accepted = true;
+    }
+    Keys.onUpPressed: (e) => {
+        pointerFocus = false; keyboardInteracting = true;
+        if (rowNavigation) moveRow(-1); else step(2);
+        e.accepted = true;
+    }
+    Keys.onSpacePressed: (e) => {
+        if (muteShortcut && root.enabled && root.on) {
+            pointerFocus = false; keyboardInteracting = true;
+            muteRequested();
+            e.accepted = true;
+        } else {
+            e.accepted = false;
+        }
+    }
 
     Rectangle {
         id: track
@@ -105,6 +136,7 @@ Item {
             }
             onPressed: (e) => {
                 root.pointerFocus = true;
+                root.keyboardInteracting = false;
                 root.forceActiveFocus(Qt.MouseFocusReason);
                 root.focusRequested();
                 setFromX(e.x);

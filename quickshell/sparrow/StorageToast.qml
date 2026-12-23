@@ -4,7 +4,7 @@ import QtQuick
 import "Singletons"
 
 /**
- * Compact transient Pill card for newly mounted external removable storage
+ * Compact transient Pill card for newly connected or mounted external removable storage
  * (or safe-eject busy feedback). Zero resting UI when no removable drive is
  * active. Uses `RemovableMedia` exclusively; never forces eject or unmount.
  */
@@ -27,6 +27,7 @@ Item {
     readonly property bool busy: RemovableMedia.actionRunning
     readonly property bool canEject: hasDrive && !!(root.drive.canEject || root.drive.canUnmount)
     readonly property bool isMounted: hasDrive && !!root.drive.mounted
+    readonly property bool canMount: hasDrive && !root.isMounted && !!root.drive.canMount
 
     implicitWidth: Math.round(320 * s)
     implicitHeight: Math.round(64 * s)
@@ -41,9 +42,10 @@ Item {
             anchors.fill: parent
             anchors.leftMargin: 6 * root.s
             anchors.rightMargin: 4 * root.s
-            spacing: 10 * root.s
+            spacing: 8 * root.s
 
             Rectangle {
+                id: storageIcon
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.round(34 * root.s)
                 height: width
@@ -64,7 +66,7 @@ Item {
 
             Column {
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, parent.width - 178 * root.s)
+                width: Math.max(0, parent.width - storageIcon.width - actionRow.implicitWidth - 2 * parent.spacing)
                 spacing: 2 * root.s
 
                 Text {
@@ -95,12 +97,13 @@ Item {
             }
 
             Row {
+                id: actionRow
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 5 * root.s
 
                 Rectangle {
                     id: openBtn
-                    visible: root.isMounted
+                    visible: root.isMounted || root.canMount
                     width: Math.max(Math.round(44 * root.s), openLbl.implicitWidth + 14 * root.s)
                     height: Math.round(24 * root.s)
                     radius: Motion.rSmall * root.s
@@ -110,13 +113,13 @@ Item {
                     border.color: activeFocus ? Theme.focusRing
                         : (openMA.containsMouse ? Theme.frameBorder : Theme.border)
                     activeFocusOnTab: true
-                    enabled: !root.busy && root.isMounted
+                    enabled: !root.busy && (root.isMounted || root.canMount)
                     opacity: enabled ? 1 : 0.40
 
                     Text {
                         id: openLbl
                         anchors.centerIn: parent
-                        text: "Open"
+                        text: root.isMounted ? "Open" : "Mount"
                         color: Theme.primaryText
                         font.family: Theme.font
                         font.pixelSize: Theme.px(10, root.s, 9.5)
@@ -129,13 +132,17 @@ Item {
                         enabled: parent.enabled
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: RemovableMedia.openDrive(root.driveId)
+                        onClicked: root.isMounted ? RemovableMedia.openDrive(root.driveId) : RemovableMedia.mountDrive(root.driveId)
                     }
 
                     Keys.onPressed: (e) => {
                         if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
-                            if (parent.enabled)
-                                RemovableMedia.openDrive(root.driveId);
+                            if (openBtn.enabled) {
+                                if (root.isMounted)
+                                    RemovableMedia.openDrive(root.driveId);
+                                else
+                                    RemovableMedia.mountDrive(root.driveId);
+                            }
                             e.accepted = true;
                         }
                     }
@@ -158,7 +165,7 @@ Item {
                     Text {
                         id: ejectLbl
                         anchors.centerIn: parent
-                        text: root.busy ? "…" : "Eject"
+                        text: root.busy ? "…" : (root.drive && root.drive.canEject ? "Eject" : "Unmount")
                         color: ejectMA.containsMouse ? Theme.accentContainerInk : Theme.accentFillInk
                         font.family: Theme.font
                         font.pixelSize: Theme.px(10, root.s, 9.5)
@@ -183,6 +190,40 @@ Item {
                     }
                 }
 
+                Rectangle {
+                    id: nextBtn
+                    visible: RemovableMedia.detectedCount > 1
+                    width: Math.round(22 * root.s)
+                    height: width
+                    radius: width / 2
+                    color: nextMA.containsMouse ? Theme.frameBg : "transparent"
+                    border.width: activeFocus ? 1.5 : 0
+                    border.color: Theme.focusRing
+                    enabled: !root.busy
+                    activeFocusOnTab: true
+                    GlyphIcon {
+                        anchors.centerIn: parent
+                        width: Math.round(12 * root.s)
+                        height: width
+                        name: "chevron-right"
+                        color: Theme.primaryText
+                        stroke: 1.9
+                    }
+                    MouseArea {
+                        id: nextMA
+                        anchors.fill: parent
+                        enabled: nextBtn.enabled
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: RemovableMedia.showNext()
+                    }
+                    Keys.onPressed: (e) => {
+                        if (nextBtn.enabled && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space)) {
+                            RemovableMedia.showNext();
+                            e.accepted = true;
+                        }
+                    }
+                }
                 Rectangle {
                     id: closeBtn
                     width: Math.round(22 * root.s)

@@ -110,11 +110,10 @@ def _collect_volumes(Gio: Any) -> List[tuple[Dict[str, Any], Any, Any]]:
         mount = vol.get_mount()
         drive_removable = bool(drive.is_removable()) if drive else False
         drive_media_removable = bool(drive.is_media_removable()) if drive else False
-        can_eject = bool(
-            (mount and mount.can_eject())
-            or vol.can_eject()
-            or (drive and drive.can_eject())
-        )
+        # A drive-level flag is classification evidence, but only advertised
+        # operations this helper actually performs belong on the volume card.
+        can_eject = bool((mount and mount.can_eject()) or vol.can_eject())
+        is_ejectable_drive = bool(drive and drive.can_eject())
         device = str(vol.get_identifier("unix-device") or "")
         uuid = str(vol.get_identifier("uuid") or "")
         mount_path = ""
@@ -131,7 +130,7 @@ def _collect_volumes(Gio: Any) -> List[tuple[Dict[str, Any], Any, Any]]:
         if not is_removable_volume(
             drive_is_removable=drive_removable,
             drive_is_media_removable=drive_media_removable,
-            can_eject=can_eject,
+            can_eject=can_eject or is_ejectable_drive,
             device=device,
             mount_path=mount_path,
         ):
@@ -235,6 +234,8 @@ def cmd_eject(Gio: Any, target_id: str, dry_run: bool = False) -> Dict[str, Any]
     if pair is None:
         return {"ok": False, "action": "eject", "id": target_id, "busy": False, "error": "Drive not found"}
     entry, vol, mount = pair
+    if not (entry["canEject"] or entry["canUnmount"]):
+        return {"ok": False, "action": "eject", "id": target_id, "busy": False, "error": "Drive does not support safe eject"}
     if dry_run:
         return {"ok": True, "action": "eject", "id": target_id, "busy": False, "dryRun": True, "error": ""}
     # Strictly non-forced flags: never use FORCE.
@@ -245,15 +246,15 @@ def cmd_eject(Gio: Any, target_id: str, dry_run: bool = False) -> Dict[str, Any]
                 lambda cb: mount.eject_with_operation(flags, None, None, cb),
                 lambda src, res: src.eject_with_operation_finish(res),
             )
-        elif mount is not None and mount.can_unmount():
-            _run_gio_async(
-                lambda cb: mount.unmount_with_operation(flags, None, None, cb),
-                lambda src, res: src.unmount_with_operation_finish(res),
-            )
         elif vol.can_eject():
             _run_gio_async(
                 lambda cb: vol.eject_with_operation(flags, None, None, cb),
                 lambda src, res: src.eject_with_operation_finish(res),
+            )
+        elif mount is not None and mount.can_unmount():
+            _run_gio_async(
+                lambda cb: mount.unmount_with_operation(flags, None, None, cb),
+                lambda src, res: src.unmount_with_operation_finish(res),
             )
         else:
             return {

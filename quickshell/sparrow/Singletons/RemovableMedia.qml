@@ -35,7 +35,10 @@ Singleton {
         }
         return n;
     }
-    readonly property bool hasDrives: drives.length > 0
+    readonly property int detectedCount: drives.length
+    readonly property bool hasDrives: detectedCount > 0
+    readonly property string detectionSummary: !initialized ? "Checking…"
+        : (detectedCount === 0 ? "None detected" : detectedCount + (detectedCount === 1 ? " volume · " : " volumes · ") + mountedCount + " mounted")
 
     readonly property var activeDrive: {
         for (var i = 0; i < drives.length; i++) {
@@ -49,16 +52,16 @@ Singleton {
         return drives.length > 0 ? drives[0] : null;
     }
 
-    /** Optional Activity.qml registration descriptor (zero idle chrome when unmounted). */
-    readonly property var activityItem: mountedCount > 0 ? ({
+    /** Optional Activity.qml registration descriptor (zero idle chrome when disconnected). */
+    readonly property var activityItem: hasDrives ? ({
         id: "removable-media",
         glyph: "usb",
-        label: mountedCount === 1 ? "USB" : (mountedCount + " USB"),
+        label: "USB",
         tone: busy ? "danger" : "muted",
         priority: 35,
         action: "storage.open",
-        title: mountedCount === 1 ? "Removable drive mounted" : (mountedCount + " removable drives mounted"),
-        hint: "Open or safely eject",
+        title: detectedCount + " removable " + (detectedCount === 1 ? "volume" : "volumes") + " · " + mountedCount + " mounted",
+        hint: "View removable media",
         ambient: false,
         peek: true
     }) : null
@@ -94,14 +97,13 @@ Singleton {
             listProc.running = true;
     }
 
-    /** Bring the card up; each further call moves on to the next mounted drive. */
+    /** Each explicit click can navigate to a mounted or unmounted volume. */
     function showNext() {
-        var mounted = drives.filter(function(d) { return d && d.mounted; });
-        if (!mounted.length)
+        if (!hasDrives || actionRunning)
             return;
-        var at = mounted.findIndex(function(d) { return d.id === activeDriveId; });
+        var at = drives.findIndex(function(d) { return d && d.id === activeDriveId; });
         if (at < 0 || toastVisible)
-            activeDriveId = mounted[(at + 1) % mounted.length].id;
+            activeDriveId = drives[(at + 1) % detectedCount].id;
         clearError();
         toastVisible = true;
     }
@@ -158,8 +160,15 @@ Singleton {
         var nextDrives = Array.isArray(data.drives) ? data.drives : [];
         var nextMounted = ({});
         var newlyMounted = "";
+        var newlyDetected = "";
+        var previousIds = ({});
+        for (var j = 0; j < drives.length; j++)
+            if (drives[j] && drives[j].id)
+                previousIds[drives[j].id] = true;
         for (var i = 0; i < nextDrives.length; i++) {
             var d = nextDrives[i];
+            if (d && d.id && initialized && !previousIds[d.id] && !newlyDetected)
+                newlyDetected = d.id;
             if (d && d.mounted && d.id) {
                 nextMounted[d.id] = true;
                 if (initialized && !knownMountedIds[d.id] && !newlyMounted)
@@ -170,12 +179,12 @@ Singleton {
         knownMountedIds = nextMounted;
         if (!initialized) {
             initialized = true;
-        } else if (newlyMounted.length > 0) {
-            activeDriveId = newlyMounted;
+        } else if (!actionRunning && (newlyMounted.length > 0 || newlyDetected.length > 0)) {
+            activeDriveId = newlyMounted || newlyDetected;
             busy = false;
             lastError = "";
             toastVisible = true;
-        } else if (activeDriveId.length > 0 && !nextMounted[activeDriveId]) {
+        } else if (activeDriveId.length > 0 && !nextDrives.some(function(d) { return d && d.id === activeDriveId; })) {
             toastVisible = false;
             activeDriveId = "";
         }

@@ -231,6 +231,33 @@ class TestRemovableMediaScript(unittest.TestCase):
         self.assertEqual(d["totalBytes"], 32_000_000_000)
         self.assertEqual(d["freeBytes"], 12_000_000_000)
 
+    def test_external_ssd_filesystem_detected_unmounted(self) -> None:
+        ssd = _FakeDrive(removable=True, media_removable=False, can_eject=False)
+        volumes = [_FakeVolume("Partition " + str(i), uuid="SSD-" + str(i),
+                     device="/dev/sda" + str(i), drive=ssd, can_eject=False)
+                   for i in range(2, 5)]
+        gio = _FakeGio(volumes)
+        result = removable_mod.cmd_list(gio)
+        self.assertEqual(len(result["drives"]), 3)
+        for entry in result["drives"]:
+            self.assertFalse(entry["mounted"])
+            self.assertTrue(entry["canMount"])
+            self.assertFalse(entry["canEject"])
+            self.assertTrue(removable_mod.cmd_mount(gio, entry["id"], dry_run=True)["dryRun"])
+            self.assertFalse(removable_mod.cmd_eject(gio, entry["id"], dry_run=True)["ok"])
+
+    def test_external_ssd_mount_is_labelled_unmount_not_eject(self) -> None:
+        mount = _FakeMount("/run/media/test/SSD", can_eject=False, can_unmount=True)
+        ssd = _FakeDrive(removable=True, media_removable=False, can_eject=False)
+        gio = _FakeGio([_FakeVolume("SSD", drive=ssd, mount=mount, can_eject=False)])
+        entry = removable_mod.cmd_list(gio)["drives"][0]
+        self.assertFalse(entry["canEject"])
+        self.assertTrue(entry["canUnmount"])
+        with mock.patch.object(removable_mod, "_run_gio_async",
+             side_effect=lambda start, finish: start(lambda src, res: finish(src, res))):
+            self.assertTrue(removable_mod.cmd_eject(gio, entry["id"])["ok"])
+        self.assertEqual(mount.flags_seen, [0])
+
     def test_eject_never_uses_force_and_maps_busy_error(self) -> None:
         usb_mount = _FakeMount(
             "/run/media/test/BUSY",
@@ -1057,6 +1084,46 @@ TestCase {
         verify(RemovableMedia.busy);
         verify(RemovableMedia.toastVisible);
         compare(RemovableMedia.lastError, "Drive in use — finish file transfer");
+    }
+
+    function test_removable_detected_unmounted_navigation() {
+        var vols = [
+            {id:"u1", label:"External 1", mounted:false, canMount:true},
+            {id:"u2", label:"External 2", mounted:false, canMount:true},
+            {id:"u3", label:"External 3", mounted:false, canMount:true}
+        ];
+        compare(RemovableMedia.detectionSummary, "Checking…");
+        RemovableMedia.applyListPayload(JSON.stringify({ok:false, error:"gio_unavailable"}));
+        verify(!RemovableMedia.available);
+        compare(Health.rows.find(r => r.id === "removable").detail, "Gio absent");
+        RemovableMedia.lastError = "";
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:[]}));
+        verify(RemovableMedia.available);
+        compare(RemovableMedia.detectionSummary, "None detected");
+        verify(RemovableMedia.activityItem === null);
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        compare(RemovableMedia.detectedCount, 3);
+        compare(RemovableMedia.mountedCount, 0);
+        compare(RemovableMedia.detectionSummary, "3 volumes · 0 mounted");
+        compare(Health.rows.find(r => r.id === "removable").detail, "3 volumes · 0 mounted");
+        verify(RemovableMedia.toastVisible);
+        verify(RemovableMedia.activityItem !== null);
+        compare(RemovableMedia.activeDriveId, "u1");
+        RemovableMedia.showNext();
+        compare(RemovableMedia.activeDriveId, "u2");
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        compare(RemovableMedia.activeDriveId, "u2");
+        verify(RemovableMedia.toastVisible);
+        RemovableMedia.showNext();
+        compare(RemovableMedia.activeDriveId, "u3");
+        RemovableMedia.showNext();
+        compare(RemovableMedia.activeDriveId, "u1");
+        RemovableMedia.dismissToast();
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        verify(!RemovableMedia.toastVisible);
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:[]}));
+        verify(RemovableMedia.activityItem === null);
+        compare(RemovableMedia.activeDriveId, "");
     }
 
     function test_paseo_disabled_by_default_and_counts_only_focus() {

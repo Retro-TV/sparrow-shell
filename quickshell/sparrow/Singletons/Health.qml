@@ -88,7 +88,7 @@ Singleton {
             status: !RemovableMedia.available ? "muted" : (rmErr.length > 0 ? "degraded" : "ok"),
             detail: !RemovableMedia.available
                 ? "Gio absent"
-                : (rmErr.length > 0 ? (RemovableMedia.busy ? "Drive busy" : "Check error") : (RemovableMedia.mountedCount + " mounted")),
+                : (rmErr.length > 0 ? (RemovableMedia.busy ? "Drive busy" : "Check error") : RemovableMedia.detectionSummary),
             retryLabel: RemovableMedia.available ? "Refresh" : ""
         });
 

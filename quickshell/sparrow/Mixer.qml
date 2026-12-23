@@ -391,13 +391,19 @@ PillSurface {
     ameForm: (showApps || isStudio || !focusVisualActive) ? "off" : "tick"
     amePoint: focusTickPoint
 
-    readonly property int hoverIndex: !isStudio && surfaceHovered && width > 0 && faders.length > 0
-        && !showApps && hoverTracker.point.position.y >= classicSystemRow.y + faderRow.y
-        && hoverTracker.point.position.x >= classicSystemRow.x + faderRow.x
-        && hoverTracker.point.position.x < classicSystemRow.x + faderRow.x + faderRow.width
-        ? Math.max(0, Math.min(faders.length - 1,
-            Math.floor((hoverTracker.point.position.x - classicSystemRow.x - faderRow.x) / classicSystemRow.colW)))
-        : -1
+    function faderIndexAt(x, y) {
+        if (isStudio || showApps || faders.length === 0 || faderRow.width <= 0
+                || faderRow.height <= 0 || classicSystemRow.colW <= 0)
+            return -1;
+        const left = classicSystemRow.x + faderRow.x;
+        const top = classicSystemRow.y + faderRow.y;
+        if (x < left || x >= left + faderRow.width || y < top || y >= top + faderRow.height)
+            return -1;
+        const index = Math.floor((x - left) / classicSystemRow.colW);
+        return index >= 0 && index < faders.length ? index : -1;
+    }
+    readonly property int hoverIndex: surfaceHovered
+        ? faderIndexAt(hoverTracker.point.position.x, hoverTracker.point.position.y) : -1
     onHoverIndexChanged: if (hoverIndex >= 0 && !keyLatch.running) {
         keyboardNavigation = false;
         focusIndex = hoverIndex;
@@ -907,6 +913,7 @@ PillSurface {
     // ------------------------------------------------------------------
     Item {
         id: header
+        objectName: "mixerHeader"
         z: 5
         anchors.top: parent.top
         anchors.left: parent.left
@@ -1771,15 +1778,33 @@ PillSurface {
 
     MouseArea {
         id: wheelArea
-        enabled: !root.showApps && !root.isStudio
+        enabled: root.active && !root.showApps && !root.isStudio && root.openPicker.length === 0
         anchors.fill: parent
         acceptedButtons: Qt.NoButton
         property real acc: 0
-        onWheel: (event) => {
+        property int wheelTarget: -1
+        function clearWheel() { acc = 0; wheelTarget = -1; }
+        onEnabledChanged: if (!enabled) clearWheel()
+        onWheel: event => {
+            // Use this event's actual position, not a stale mouse/keyboard
+            // selection. Headers, margins and pickers never turn a fader.
+            const target = root.faderIndexAt(event.x, event.y);
+            if (target < 0 || event.angleDelta.y === 0) {
+                clearWheel();
+                event.accepted = false;
+                return;
+            }
+            if (wheelTarget !== target) {
+                clearWheel();
+                wheelTarget = target;
+            }
             acc += event.angleDelta.y / 120;
             const notches = Math.trunc(acc);
-            if (notches !== 0 && root.stepFocused(notches * 5, false))
-                acc -= notches;
+            if (notches !== 0) {
+                root.focusIndex = target;
+                if (root.stepFocused(notches * 5, false))
+                    acc -= notches;
+            }
             event.accepted = true;
         }
     }

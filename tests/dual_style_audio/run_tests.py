@@ -818,6 +818,27 @@ Window {
         Pipewire.defaultAudioSink.audio.volume = oldVolume;
 
         if (!mixerSys.isStudio) {
+            // Wheel is scoped to the actual fader row, regardless of remembered focus.
+            const header = find(mixerSys, "mixerHeader");
+            const beforeWheel = mixerSys.faders.map(f => f.value);
+            mixerSys.focusIndex = -1;
+            input.mouseWheel(header, header.width / 2, header.height / 2, 0, -120);
+            assert(mixerSys.faders.every((f, i) => f.value === beforeWheel[i]), "header wheel never adjusts a fader");
+            mixerSys.openPicker = "out";
+            const picker = find(mixerSys, "audioDeviceMenu:out");
+            input.mouseWheel(picker, picker.width / 2, picker.height / 2, 0, -120);
+            assert(mixerSys.faders.every((f, i) => f.value === beforeWheel[i]), "picker wheel never adjusts audio or brightness");
+            mixerSys.openPicker = "";
+            const initialOutput = Pipewire.defaultAudioSink.audio.volume;
+            input.mouseWheel(panelFader, panelFader.width / 2, 30 * mixerSys.s, 0, 120);
+            assert(Math.abs(Pipewire.defaultAudioSink.audio.volume - Math.min(1,initialOutput + 0.05)) < 0.001,
+                "wheel on actual output fader changes only that fader");
+            assert(mixerSys.faders.every((f, i) => f === panelFader || f.value === beforeWheel[i]),
+                "wheel leaves unrelated faders unchanged");
+            Pipewire.defaultAudioSink.audio.volume = initialOutput;
+        }
+
+        if (!mixerSys.isStudio) {
             const previousDisplays = Devices.ddcMonitors;
             const system = find(mixerSys, "mixerSystemRow");
             const faders = find(mixerSys, "mixerSystemFaders");

@@ -71,6 +71,7 @@ class _FakeMount:
         self._can_unmount = can_unmount
         self._error = error
         self.flags_seen = []
+        self.actions_seen = []
 
     def get_root(self):
         return self._root
@@ -82,6 +83,7 @@ class _FakeMount:
         return self._can_unmount
 
     def eject_with_operation(self, flags, _op, _cancel, cb):
+        self.actions_seen.append("eject")
         self.flags_seen.append(flags)
         cb(self, self)
 
@@ -91,6 +93,7 @@ class _FakeMount:
         return True
 
     def unmount_with_operation(self, flags, _op, _cancel, cb):
+        self.actions_seen.append("unmount")
         self.flags_seen.append(flags)
         cb(self, self)
 
@@ -150,6 +153,12 @@ class _FakeVolume:
 
     def can_eject(self) -> bool:
         return self._can_eject
+
+    def eject_with_operation(self, flags, _op, _cancel, cb):
+        cb(self, self)
+
+    def eject_with_operation_finish(self, _res):
+        return True
 
     def get_identifier(self, kind: str) -> str:
         if kind == "uuid":
@@ -255,7 +264,50 @@ class TestRemovableMediaScript(unittest.TestCase):
         self.assertTrue(entry["canUnmount"])
         with mock.patch.object(removable_mod, "_run_gio_async",
              side_effect=lambda start, finish: start(lambda src, res: finish(src, res))):
-            self.assertTrue(removable_mod.cmd_eject(gio, entry["id"])["ok"])
+            self.assertTrue(removable_mod.cmd_unmount(gio, entry["id"])["ok"])
+        self.assertEqual(mount.flags_seen, [0])
+        self.assertEqual(mount.actions_seen, ["unmount"])
+
+    def test_removal_actions_cannot_substitute_after_capability_change(self) -> None:
+        mount = _FakeMount("/run/media/test/SSD", can_eject=False, can_unmount=True)
+        ssd = _FakeDrive(removable=True, media_removable=False, can_eject=False)
+        vol = _FakeVolume("SSD", drive=ssd, mount=mount, can_eject=False)
+        gio = _FakeGio([vol])
+        target = removable_mod.cmd_list(gio)["drives"][0]["id"]
+        # The UI formerly offered Unmount. Now only Eject is available.
+        mount._can_unmount = False
+        mount._can_eject = True
+        with mock.patch.object(removable_mod, "_run_gio_async",
+             side_effect=lambda start, finish: start(lambda src, res: finish(src, res))):
+            stale = removable_mod.cmd_unmount(gio, target)
+            self.assertFalse(stale["ok"])
+            self.assertTrue(stale["refresh"])
+            self.assertEqual(mount.actions_seen, [])
+            self.assertTrue(removable_mod.cmd_eject(gio, target)["ok"])
+            self.assertEqual(mount.actions_seen, ["eject"])
+            mount._can_unmount = True
+            mount._can_eject = False
+            stale = removable_mod.cmd_eject(gio, target)
+            self.assertFalse(stale["ok"])
+            self.assertTrue(stale["refresh"])
+            self.assertEqual(mount.actions_seen, ["eject"])
+            # Even with both capabilities, unmount never ejects.
+            mount._can_eject = True
+            self.assertTrue(removable_mod.cmd_unmount(gio, target)["ok"])
+            self.assertEqual(mount.actions_seen, ["eject", "unmount"])
+            self.assertEqual(mount.flags_seen, [0, 0])
+
+    def test_unmount_busy_never_uses_force(self) -> None:
+        mount = _FakeMount("/run/media/test/SSD", can_eject=True, can_unmount=True,
+                           error=RuntimeError("target busy"))
+        gio = _FakeGio([_FakeVolume("SSD", mount=mount)])
+        target = removable_mod.cmd_list(gio)["drives"][0]["id"]
+        with mock.patch.object(removable_mod, "_run_gio_async",
+             side_effect=lambda start, finish: start(lambda src, res: finish(src, res))):
+            result = removable_mod.cmd_unmount(gio, target)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["busy"])
+        self.assertEqual(mount.actions_seen, ["unmount"])
         self.assertEqual(mount.flags_seen, [0])
 
     def test_eject_never_uses_force_and_maps_busy_error(self) -> None:
@@ -952,6 +1004,11 @@ TestCase {
     height: 520
 
     Component {
+        id: storageCard
+        StorageToast { width: 320; height: 64 }
+    }
+
+    Component {
         id: agentPanel
         AgentSurface { open: true }
     }
@@ -1047,6 +1104,15 @@ TestCase {
         RemovableMedia.busy = false;
         RemovableMedia.lastError = "";
         RemovableMedia.listFailed = false;
+        RemovableMedia.discoveryError = "";
+        RemovableMedia.refreshPending = false;
+        RemovableMedia.actionRunning = false;
+        var listProc = findChild(RemovableMedia, "removableListProcess");
+        if (listProc)
+            listProc.running = false;
+        var actionProc = findChild(RemovableMedia, "removableActionProcess");
+        if (actionProc)
+            actionProc.running = false;
         RemovableMedia.available = true;
 
         PaseoStatus.enabled = false;
@@ -1097,6 +1163,9 @@ TestCase {
         RemovableMedia.applyListPayload(JSON.stringify({ok:false, error:"gio_unavailable"}));
         verify(!RemovableMedia.available);
         compare(Health.rows.find(r => r.id === "removable").detail, "Gio absent");
+        compare(Health.rows.find(r => r.id === "removable").retryLabel, "Refresh");
+        verify(Health.retry("removable"));
+        verify(findChild(RemovableMedia, "removableListProcess").running);
         RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:[]}));
         verify(RemovableMedia.available);
         compare(RemovableMedia.lastError, "");
@@ -1132,6 +1201,45 @@ TestCase {
         compare(RemovableMedia.detectedCount, 3);
         verify(!RemovableMedia.toastVisible);
         verify(!RemovableMedia.actionRunning);
+    }
+
+    function test_removable_exact_card_action_and_scan_error_persistence() {
+        var vols = [{id:"u1", label:"External", mounted:true, canUnmount:true, canEject:false}];
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        RemovableMedia.showNext();
+        const card = createTemporaryObject(storageCard, this);
+        verify(card);
+        compare(card.removalAction, "unmount");
+        const button = findChild(card, "removableAction");
+        verify(button);
+        mouseClick(button);
+        compare(RemovableMedia.lastAction, "unmount");
+        const runner = findChild(RemovableMedia, "removableActionProcess");
+        compare(runner.command[2], "unmount");
+        runner.running = false;
+        RemovableMedia.applyActionPayload(JSON.stringify({ok:false, action:"unmount", id:"u1",
+                busy:true, error:"Drive in use — finish file transfer"}));
+        RemovableMedia.applyListPayload("bad JSON");
+        verify(RemovableMedia.listFailed);
+        compare(RemovableMedia.lastError, "Drive in use — finish file transfer");
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        verify(!RemovableMedia.listFailed);
+        compare(RemovableMedia.discoveryError, "");
+        verify(RemovableMedia.busy);
+        compare(RemovableMedia.lastError, "Drive in use — finish file transfer");
+
+        vols[0].canEject = true;
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        compare(card.removalAction, "eject");
+        mouseClick(button);
+        compare(RemovableMedia.lastAction, "eject");
+        compare(runner.command[2], "eject");
+        runner.running = false;
+        RemovableMedia.applyActionPayload(JSON.stringify({ok:false, action:"eject", id:"u1",
+                error:"Capability changed", refresh:true}));
+        verify(findChild(RemovableMedia, "removableListProcess").running);
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        compare(RemovableMedia.lastError, "Capability changed");
     }
 
     function test_paseo_disabled_by_default_and_counts_only_focus() {

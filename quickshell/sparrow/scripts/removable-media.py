@@ -229,52 +229,53 @@ def cmd_mount(Gio: Any, target_id: str, dry_run: bool = False) -> Dict[str, Any]
         return {"ok": False, "action": "mount", "id": target_id, "error": msg}
 
 
-def cmd_eject(Gio: Any, target_id: str, dry_run: bool = False) -> Dict[str, Any]:
+def _cmd_remove(Gio: Any, target_id: str, action: str, dry_run: bool) -> Dict[str, Any]:
+    """Only perform the exact requested operation, never substitute another."""
     pair = _find_by_id(_collect_volumes(Gio), target_id)
+    result = {"action": action, "id": target_id, "busy": False}
     if pair is None:
-        return {"ok": False, "action": "eject", "id": target_id, "busy": False, "error": "Drive not found"}
-    entry, vol, mount = pair
-    if not (entry["canEject"] or entry["canUnmount"]):
-        return {"ok": False, "action": "eject", "id": target_id, "busy": False, "error": "Drive does not support safe eject"}
-    if dry_run:
-        return {"ok": True, "action": "eject", "id": target_id, "busy": False, "dryRun": True, "error": ""}
-    # Strictly non-forced flags: never use FORCE.
-    flags = Gio.MountUnmountFlags.NONE
-    try:
+        return {**result, "ok": False, "refresh": True, "error": "Drive not found"}
+    _, vol, mount = pair
+    # Re-check the actual operation just before invoking it. A mounted volume
+    # with a changed can_eject flag must never turn an Unmount into an Eject.
+    if action == "unmount":
+        if mount is None or not mount.can_unmount():
+            return {**result, "ok": False, "refresh": True,
+                    "error": "Volume no longer supports unmount — refresh requested"}
+        start = mount.unmount_with_operation
+        finish = lambda src, res: src.unmount_with_operation_finish(res)
+    elif action == "eject":
         if mount is not None and mount.can_eject():
-            _run_gio_async(
-                lambda cb: mount.eject_with_operation(flags, None, None, cb),
-                lambda src, res: src.eject_with_operation_finish(res),
-            )
+            start = mount.eject_with_operation
+            finish = lambda src, res: src.eject_with_operation_finish(res)
         elif vol.can_eject():
-            _run_gio_async(
-                lambda cb: vol.eject_with_operation(flags, None, None, cb),
-                lambda src, res: src.eject_with_operation_finish(res),
-            )
-        elif mount is not None and mount.can_unmount():
-            _run_gio_async(
-                lambda cb: mount.unmount_with_operation(flags, None, None, cb),
-                lambda src, res: src.unmount_with_operation_finish(res),
-            )
+            start = vol.eject_with_operation
+            finish = lambda src, res: src.eject_with_operation_finish(res)
         else:
-            return {
-                "ok": False,
-                "action": "eject",
-                "id": target_id,
-                "busy": False,
-                "error": "Drive does not support safe eject",
-            }
-        return {"ok": True, "action": "eject", "id": target_id, "busy": False, "error": ""}
+            return {**result, "ok": False, "refresh": True,
+                    "error": "Drive no longer supports eject — refresh requested"}
+    else:
+        raise ValueError("Invalid removal action")
+    if dry_run:
+        return {**result, "ok": True, "dryRun": True, "error": ""}
+    try:
+        # Strictly non-forced flags: never use FORCE.
+        flags = Gio.MountUnmountFlags.NONE
+        _run_gio_async(lambda cb: start(flags, None, None, cb), finish)
+        return {**result, "ok": True, "error": ""}
     except Exception as exc:
-        msg = str(exc) or "Eject failed"
+        msg = str(exc) or ("Unmount failed" if action == "unmount" else "Eject failed")
         busy = is_busy_error(msg)
-        return {
-            "ok": False,
-            "action": "eject",
-            "id": target_id,
-            "busy": busy,
-            "error": BUSY_MESSAGE if busy else msg,
-        }
+        return {**result, "ok": False, "busy": busy,
+                "error": BUSY_MESSAGE if busy else msg}
+
+
+def cmd_eject(Gio: Any, target_id: str, dry_run: bool = False) -> Dict[str, Any]:
+    return _cmd_remove(Gio, target_id, "eject", dry_run)
+
+
+def cmd_unmount(Gio: Any, target_id: str, dry_run: bool = False) -> Dict[str, Any]:
+    return _cmd_remove(Gio, target_id, "unmount", dry_run)
 
 
 def cmd_open(Gio: Any, target_id: str, dry_run: bool = False) -> Dict[str, Any]:
@@ -304,7 +305,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Safe removable media helper for Sparrow Shell")
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("list")
-    for name in ("mount", "eject", "open"):
+    for name in ("mount", "eject", "unmount", "open"):
         sp = sub.add_parser(name)
         sp.add_argument("--id", required=True, help="Stable drive ID from list")
         sp.add_argument("--dry-run", action="store_true", help="Validate target without performing action")
@@ -327,6 +328,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_mount(Gio, args.id, dry_run=args.dry_run)
     elif cmd == "eject":
         out = cmd_eject(Gio, args.id, dry_run=args.dry_run)
+    elif cmd == "unmount":
+        out = cmd_unmount(Gio, args.id, dry_run=args.dry_run)
     elif cmd == "open":
         out = cmd_open(Gio, args.id, dry_run=args.dry_run)
     else:

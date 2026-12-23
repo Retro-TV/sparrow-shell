@@ -25,7 +25,16 @@ Item {
         : RemovableMedia.spaceSummary(root.drive)
     readonly property bool showError: RemovableMedia.lastError.length > 0
     readonly property bool busy: RemovableMedia.actionRunning
-    readonly property bool canEject: hasDrive && !!(root.drive.canEject || root.drive.canUnmount)
+    readonly property string removalAction: !hasDrive ? ""
+        : (root.drive.canEject ? "eject" : (root.drive.canUnmount ? "unmount" : ""))
+    readonly property bool canEject: removalAction !== ""
+    function requestRemoval(action, driveId) {
+        // Use the exact operation selected on press, not a later capability change.
+        if (action === "unmount")
+            RemovableMedia.unmountDrive(driveId);
+        else if (action === "eject")
+            RemovableMedia.ejectDrive(driveId);
+    }
     readonly property bool isMounted: hasDrive && !!root.drive.mounted
     readonly property bool canMount: hasDrive && !root.isMounted && !!root.drive.canMount
 
@@ -150,6 +159,7 @@ Item {
 
                 Rectangle {
                     id: ejectBtn
+                    objectName: "removableAction"
                     visible: root.canEject
                     width: Math.max(Math.round(44 * root.s), ejectLbl.implicitWidth + 14 * root.s)
                     height: Math.round(24 * root.s)
@@ -165,7 +175,7 @@ Item {
                     Text {
                         id: ejectLbl
                         anchors.centerIn: parent
-                        text: root.busy ? "…" : (root.drive && root.drive.canEject ? "Eject" : "Unmount")
+                        text: root.busy ? "…" : (root.removalAction === "eject" ? "Eject" : "Unmount")
                         color: ejectMA.containsMouse ? Theme.accentContainerInk : Theme.accentFillInk
                         font.family: Theme.font
                         font.pixelSize: Theme.px(10, root.s, 9.5)
@@ -178,13 +188,19 @@ Item {
                         enabled: parent.enabled
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: RemovableMedia.ejectDrive(root.driveId)
+                        property string pressedAction: ""
+                        property string pressedDriveId: ""
+                        onPressed: {
+                            pressedAction = root.removalAction;
+                            pressedDriveId = root.driveId;
+                        }
+                        onClicked: root.requestRemoval(pressedAction, pressedDriveId)
                     }
 
                     Keys.onPressed: (e) => {
                         if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
-                            if (parent.enabled)
-                                RemovableMedia.ejectDrive(root.driveId);
+                            if (ejectBtn.enabled)
+                                root.requestRemoval(root.removalAction, root.driveId);
                             e.accepted = true;
                         }
                     }

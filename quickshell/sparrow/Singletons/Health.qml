@@ -81,7 +81,7 @@ Singleton {
             retryLabel: ""
         });
 
-        var rmErr = RemovableMedia.lastError || "";
+        var rmErr = RemovableMedia.lastError || RemovableMedia.discoveryError || "";
         out.push({
             id: "removable",
             label: "Removable Media",
@@ -89,7 +89,7 @@ Singleton {
             detail: !RemovableMedia.available
                 ? "Gio absent"
                 : (rmErr.length > 0 ? (RemovableMedia.busy ? "Drive busy" : "Check error") : RemovableMedia.detectionSummary),
-            retryLabel: RemovableMedia.available ? "Refresh" : ""
+            retryLabel: "Refresh"
         });
 
         var pStatus = "muted";

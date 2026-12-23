@@ -25,6 +25,8 @@ Singleton {
     property bool busy: false
     property string lastError: ""
     property bool listFailed: false
+    property string discoveryError: ""
+    property bool refreshPending: false
     property string lastAction: ""
     property bool actionRunning: false
 
@@ -93,9 +95,11 @@ Singleton {
         return "Mounted";
     }
 
-    function refresh() {
+    function refresh(queueIfRunning) {
         if (!listProc.running)
             listProc.running = true;
+        else if (queueIfRunning)
+            refreshPending = true;
     }
 
     /** Each explicit click can navigate to a mounted or unmounted volume. */
@@ -138,6 +142,10 @@ Singleton {
         return _runAction("eject", driveId);
     }
 
+    function unmountDrive(driveId) {
+        return _runAction("unmount", driveId);
+    }
+
     function mountDrive(driveId) {
         return _runAction("mount", driveId);
     }
@@ -146,7 +154,7 @@ Singleton {
         listFailed = true;
         if (unsupported)
             available = false;
-        lastError = error;
+        discoveryError = error;
         drives = [];
         activeDriveId = "";
         toastVisible = false;
@@ -168,7 +176,7 @@ Singleton {
         available = true;
         if (listFailed) {
             listFailed = false;
-            clearError();
+            discoveryError = "";
             // The previous scan was unknown. Do not replay connection popups.
             initialized = false;
         }
@@ -194,10 +202,8 @@ Singleton {
         knownMountedIds = nextMounted;
         if (!initialized) {
             initialized = true;
-        } else if (!actionRunning && (newlyMounted.length > 0 || newlyDetected.length > 0)) {
+        } else if (!actionRunning && !lastError && (newlyMounted.length > 0 || newlyDetected.length > 0)) {
             activeDriveId = newlyMounted || newlyDetected;
-            busy = false;
-            lastError = "";
             toastVisible = true;
         } else if (activeDriveId.length > 0 && !nextDrives.some(function(d) { return d && d.id === activeDriveId; })) {
             toastVisible = false;
@@ -218,18 +224,20 @@ Singleton {
         if (data && data.ok === true) {
             busy = false;
             lastError = "";
-            if (data.action === "eject") {
+            if (data.action === "eject" || data.action === "unmount") {
                 toastVisible = false;
                 if (data.id === activeDriveId)
                     activeDriveId = "";
             }
-            refresh();
+            refresh(true);
             return;
         }
         busy = !!(data && data.busy);
         lastError = (data && data.error)
             ? String(data.error)
             : (busy ? "Drive in use — finish file transfer" : "Drive action failed");
+        if (data && data.refresh === true)
+            refresh(true);
         if (busy && data && data.id) {
             activeDriveId = String(data.id);
             toastVisible = true;
@@ -238,6 +246,13 @@ Singleton {
 
     Process {
         id: listProc
+        objectName: "removableListProcess"
+        onRunningChanged: {
+            if (!running && root.refreshPending) {
+                root.refreshPending = false;
+                Qt.callLater(() => root.refresh(true));
+            }
+        }
         command: ["python3", root.helperPath, "list"]
         running: false
         stdout: StdioCollector {
@@ -247,6 +262,7 @@ Singleton {
 
     Process {
         id: actionProc
+        objectName: "removableActionProcess"
         running: false
         stdout: StdioCollector {
             onStreamFinished: root.applyActionPayload(this.text)

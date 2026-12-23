@@ -455,7 +455,7 @@ ShellRoot {
             [650, () => click("removable-media")],
             [650, () => {
                 check(CardHost.storageBackdropFor("A", a.mode, a.face), "explicit storage reopened before capture");
-                Cards.offer({kind:"screenshot", name:"Fixture.png", path:"/fixture", directory:"/"});
+                Cards.offer({kind:"screenshot", name:"Fixture.png", url:"", path:"/fixture", directory:"/"});
                 check(!RemovableMedia.interactiveOpen && CardHost.kind === "capture", "capture preemption loses storage modal ownership");
                 outputs({busy:true});
             }],

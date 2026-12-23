@@ -24,6 +24,7 @@ Singleton {
     property bool toastVisible: false
     property bool busy: false
     property string lastError: ""
+    property bool listFailed: false
     property string lastAction: ""
     property bool actionRunning: false
 
@@ -141,22 +142,36 @@ Singleton {
         return _runAction("mount", driveId);
     }
 
+    function applyListFailure(error, unsupported) {
+        listFailed = true;
+        if (unsupported)
+            available = false;
+        lastError = error;
+        drives = [];
+        activeDriveId = "";
+        toastVisible = false;
+    }
+
     function applyListPayload(text) {
         var data;
         try {
             data = JSON.parse(text || "{}");
         } catch (err) {
-            lastError = "invalid_output";
+            applyListFailure("invalid_output", false);
             return;
         }
         if (!data || data.ok !== true) {
-            if (data && data.error === "gio_unavailable")
-                available = false;
-            lastError = (data && data.error) ? String(data.error) : "list_failed";
-            drives = [];
+            applyListFailure((data && data.error) ? String(data.error) : "list_failed",
+                !!(data && data.error === "gio_unavailable"));
             return;
         }
         available = true;
+        if (listFailed) {
+            listFailed = false;
+            clearError();
+            // The previous scan was unknown. Do not replay connection popups.
+            initialized = false;
+        }
         var nextDrives = Array.isArray(data.drives) ? data.drives : [];
         var nextMounted = ({});
         var newlyMounted = "";

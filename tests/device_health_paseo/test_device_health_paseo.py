@@ -1046,6 +1046,7 @@ TestCase {
         RemovableMedia.toastVisible = false;
         RemovableMedia.busy = false;
         RemovableMedia.lastError = "";
+        RemovableMedia.listFailed = false;
         RemovableMedia.available = true;
 
         PaseoStatus.enabled = false;
@@ -1096,9 +1097,9 @@ TestCase {
         RemovableMedia.applyListPayload(JSON.stringify({ok:false, error:"gio_unavailable"}));
         verify(!RemovableMedia.available);
         compare(Health.rows.find(r => r.id === "removable").detail, "Gio absent");
-        RemovableMedia.lastError = "";
         RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:[]}));
         verify(RemovableMedia.available);
+        compare(RemovableMedia.lastError, "");
         compare(RemovableMedia.detectionSummary, "None detected");
         verify(RemovableMedia.activityItem === null);
         RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
@@ -1124,6 +1125,13 @@ TestCase {
         RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:[]}));
         verify(RemovableMedia.activityItem === null);
         compare(RemovableMedia.activeDriveId, "");
+        RemovableMedia.applyListPayload("bad JSON");
+        verify(RemovableMedia.listFailed);
+        RemovableMedia.applyListPayload(JSON.stringify({ok:true, drives:vols}));
+        compare(RemovableMedia.lastError, "");
+        compare(RemovableMedia.detectedCount, 3);
+        verify(!RemovableMedia.toastVisible);
+        verify(!RemovableMedia.actionRunning);
     }
 
     function test_paseo_disabled_by_default_and_counts_only_focus() {

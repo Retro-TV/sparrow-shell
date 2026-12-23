@@ -49,12 +49,13 @@ def snapshot():
                                     text=True, timeout=1.5, check=True)
             data = json.loads(result.stdout)
         except (OSError, ValueError, subprocess.SubprocessError):
-            continue
-        if isinstance(data, list):
-            names, found_labels = port_metadata(data)
-            disconnected.extend(names)
-            labels.update(found_labels)
-    return {"disconnected": disconnected, "labels": labels}
+            return {"ok": False}
+        if not isinstance(data, list):
+            return {"ok": False}
+        names, found_labels = port_metadata(data)
+        disconnected.extend(names)
+        labels.update(found_labels)
+    return {"ok": True, "disconnected": disconnected, "labels": labels}
 
 
 if __name__ == "__main__":

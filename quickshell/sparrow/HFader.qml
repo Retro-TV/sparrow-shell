@@ -17,6 +17,12 @@ Item {
     property bool on: true
     property bool muted: false
     property bool passive: false
+    property bool pointerFocus: false
+    property string accessibleName: "Level"
+    readonly property bool keyboardFocusVisible: activeFocus && !pointerFocus
+    onActiveFocusChanged: if (!activeFocus) pointerFocus = false
+    Accessible.role: Accessible.Slider
+    Accessible.name: root.accessibleName
 
     signal moved(real v)
     signal committed(real v)
@@ -25,7 +31,7 @@ Item {
     readonly property bool isStudio: Theme.studio
     readonly property real clamped: isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
     readonly property bool active: root.enabled && root.on && !root.muted
-    readonly property bool lit: root.enabled && root.on && (root.focused || root.activeFocus || dragArea.containsMouse || dragArea.pressed)
+    readonly property bool lit: root.enabled && root.on && (root.focused || root.keyboardFocusVisible || dragArea.containsMouse || dragArea.pressed)
     readonly property real trackH: 3 * root.s
     activeFocusOnTab: root.on
     implicitHeight: Math.round(18 * s)
@@ -39,10 +45,10 @@ Item {
         root.committed(v);
     }
 
-    Keys.onLeftPressed: (e) => { step(-2); e.accepted = true; }
-    Keys.onRightPressed: (e) => { step(2); e.accepted = true; }
-    Keys.onDownPressed: (e) => { step(-2); e.accepted = true; }
-    Keys.onUpPressed: (e) => { step(2); e.accepted = true; }
+    Keys.onLeftPressed: (e) => { pointerFocus = false; step(-2); e.accepted = true; }
+    Keys.onRightPressed: (e) => { pointerFocus = false; step(2); e.accepted = true; }
+    Keys.onDownPressed: (e) => { pointerFocus = false; step(-2); e.accepted = true; }
+    Keys.onUpPressed: (e) => { pointerFocus = false; step(2); e.accepted = true; }
 
     Rectangle {
         id: track
@@ -86,6 +92,7 @@ Item {
 
         MouseArea {
             id: dragArea
+            objectName: "levelDragArea"
             anchors.fill: parent
             anchors.margins: -8 * root.s
             hoverEnabled: true
@@ -97,7 +104,8 @@ Item {
                 root.moved(v);
             }
             onPressed: (e) => {
-                root.forceActiveFocus();
+                root.pointerFocus = true;
+                root.forceActiveFocus(Qt.MouseFocusReason);
                 root.focusRequested();
                 setFromX(e.x);
             }

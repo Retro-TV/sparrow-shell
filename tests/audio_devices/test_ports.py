@@ -52,7 +52,7 @@ class AudioPorts(unittest.TestCase):
                 row(prefix + "output.monitor", [])]
         self.assertEqual(audio.port_metadata(rows), ([disconnected["name"]], {}))
 
-    def test_failed_or_invalid_snapshot_clears_previous_metadata(self):
+    def test_partial_or_invalid_snapshot_is_never_a_valid_empty_filter(self):
         import subprocess
         import json
         valid = [{"name": "alsa_input.pci-test.mic", "properties": {"device.api": "alsa",
@@ -66,4 +66,5 @@ class AudioPorts(unittest.TestCase):
                 subprocess.CompletedProcess([], 0, "{invalid")]):
             first = audio.snapshot()
             self.assertEqual(first["labels"], {valid[0]["name"]: "Headset microphone"})
-            self.assertEqual(audio.snapshot(), {"disconnected": [], "labels": {}})
+            self.assertTrue(first["ok"])
+            self.assertEqual(audio.snapshot(), {"ok": False})

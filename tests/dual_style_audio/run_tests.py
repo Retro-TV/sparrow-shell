@@ -260,6 +260,7 @@ Item {
 
 MOCK_TOOLTIP_QML = """import QtQuick
 Item {
+    objectName: "fixtureTooltip"
     property real s: 1
     property string placement: "below"
     property string title: ""
@@ -362,6 +363,7 @@ Rectangle {
 TEST_HARNESS_QML = """
 import QtQuick
 import QtQuick.Window
+import QtTest
 import Quickshell.Services.Pipewire
 import "Singletons"
 
@@ -374,6 +376,7 @@ Window {
 
     property string shotDir: ""
     property int step: 0
+    TestCase { id: input; when: false }
 
     function fail(msg) {
         console.error("TEST_FAIL: " + msg);
@@ -634,15 +637,52 @@ Window {
     }
 
     function runAssertions() {
-        // PipeWire classification assertions
-        assert(mixerSys.outputSinks.length === 2, "expected 2 real output sinks, got " + mixerSys.outputSinks.length);
-        mixerSys.disconnectedDeviceNames = ["alsa_output.hdmi"];
-        assert(mixerSys.outputSinks.length === 1 && mixerSys.outputSinks[0].name === "alsa_output.btd700",
+        // A newly opened picker must never briefly expose raw endpoints.
+        mixerSys.deviceSnapshot = null;
+        mixerSys.deviceSnapshotError = false;
+        mixerSys.openPicker = "out";
+        const menu = find(mixerSys, "audioDeviceMenu:out");
+        assert(menu.open && menu.model.length === 0, "initial picker gates raw profiles");
+        assert(!mixerSys.applyDeviceSnapshot('{"ok":false}', 0), "failed initial snapshot rejected");
+        assert(menu.model.length === 0 && mixerSys.deviceSnapshotError, "initial error never shows raw profiles");
+        const process = find(mixerSys, "audioDeviceSnapshotProcess");
+        process.running = false;
+        mixerSys.snapshotPending = false;
+        mixerSys.refreshDeviceSnapshot();
+        process.stdout.text = '{"ok":true,"disconnected":["alsa_output.hdmi"],"labels":{}}';
+        process.stdout.streamFinished();
+        assert(menu.model.length === 0, "stdout alone cannot expose raw/snapshot rows before successful exit");
+        process.exited(0);
+        process.running = false;
+        assert(!mixerSys.snapshotPending && !mixerSys.deviceSnapshotError, "complete snapshot is accepted");
+        assert(menu.model.length === 1 && menu.model[0].name === "alsa_output.btd700",
             "disconnected sink hidden while effective default stays visible");
-        mixerSys.disconnectedDeviceNames = ["alsa_output.btd700"];
-        assert(mixerSys.outputSinks.length === 2, "effective default never hidden");
-        mixerSys.disconnectedDeviceNames = [];
-
+        const good = mixerSys.deviceSnapshot;
+        mixerSys.openPicker = "";
+        mixerSys.openPicker = "out";
+        assert(menu.model.length === 1 && mixerSys.deviceSnapshot === good,
+            "reopening uses filtered last-known-good first frame");
+        process.stdout.text = '{"ok":true,"disconnected":[],"labels":{}}';
+        process.exited(1);
+        process.stdout.streamFinished();
+        process.running = false;
+        assert(mixerSys.deviceSnapshotError && !mixerSys.snapshotPending, "nonzero exit fails closed");
+        assert(!mixerSys.applyDeviceSnapshot('invalid', 0), "invalid JSON fails closed");
+        assert(menu.model.length === 1 && mixerSys.deviceSnapshot === good, "failure preserves previous filter");
+        assert(mixerSys.applyDeviceSnapshot('{"ok":true,"disconnected":["alsa_output.btd700"],"labels":{}}', 0),
+            "fresh snapshot accepted atomically");
+        assert(menu.model.length === 2, "effective default never hidden, unknown device remains visible");
+        Pipewire.preferredDefaultAudioSink = Pipewire.nodes.values[1];
+        mixerSys.applyDeviceSnapshot('{"ok":true,"disconnected":["alsa_output.hdmi"],"labels":{}}', 0);
+        assert(menu.model.length === 2, "preferred default never hidden");
+        Pipewire.preferredDefaultAudioSink = null;
+        Pipewire.defaultAudioSink = Pipewire.nodes.values[0];
+        mixerSys.openPicker = "in";
+        const sourceMenu = find(mixerSys, "audioDeviceMenu:in");
+        assert(sourceMenu.model.length === 1, "input picker uses filtered snapshot too");
+        mixerSys.openPicker = "";
+        mixerSys.applyDeviceSnapshot('{"ok":true,"disconnected":[],"labels":{}}', 0);
+        assert(mixerSys.outputSinks.length === 2, "expected 2 real output sinks");
         assert(mixerSys.inputSources.length === 1, "expected 1 real input source (monitors excluded), got " + mixerSys.inputSources.length);
         assert(mixerSys.playbackStreams.length === 3, "expected 3 playback streams (passthrough excluded), got " + mixerSys.playbackStreams.length);
         assert(mixerSys.captureStreams.length === 3, "expected 3 capture streams, got " + mixerSys.captureStreams.length);
@@ -664,6 +704,42 @@ Window {
         // Collapse passive capture behavior
         mixerSys.captureExpanded = false;
         assert(mixerSys.showCaptureSection === false, "capture section should collapse when playback streams exist");
+
+        // Real pointer interactions, keyboard focus, and slider tooltip removal.
+        const verticalDrag = find(testVFader, "levelDragArea");
+        const horizontalDrag = find(testHFader, "levelDragArea");
+        const rail = find(testVFader, "faderFocusRail");
+        assert(find(testVFader, "fixtureTooltip") === null, "vertical fader has no name tooltip");
+        input.mousePress(verticalDrag, verticalDrag.width / 2, verticalDrag.height / 2);
+        input.mouseMove(verticalDrag, verticalDrag.width / 2, verticalDrag.height / 3);
+        input.mouseRelease(verticalDrag, verticalDrag.width / 2, verticalDrag.height / 3);
+        assert(testVFader.pointerFocus && !testVFader.keyboardFocusVisible && rail.border.width === 0,
+            "vertical mouse drag leaves no persistent focus outline");
+        input.keyClick(Qt.Key_Up);
+        assert(testVFader.keyboardFocusVisible && rail.border.width === 1, "keyboard navigation still shows focus");
+        input.mouseClick(verticalDrag);
+        assert(!testVFader.keyboardFocusVisible && rail.border.width === 0, "mouse click clears keyboard outline");
+        input.mouseClick(horizontalDrag);
+        assert(testHFader.pointerFocus && !testHFader.keyboardFocusVisible, "horizontal pointer focus is nonvisual");
+        input.keyClick(Qt.Key_Right);
+        assert(testHFader.keyboardFocusVisible, "horizontal keyboard focus remains accessible");
+        input.mouseClick(horizontalDrag);
+        assert(!testHFader.keyboardFocusVisible, "horizontal mouse click clears keyboard focus appearance");
+
+        // The real mixer controls also receive pointer clicks through the
+        // parent passive tap/hover handlers; no simulated writes to host audio.
+        const panelFader = find(mixerSys, mixerSys.isStudio ? "studioAudioFader" : "audioFader");
+        const panelDrag = find(panelFader, "levelDragArea");
+        const oldVolume = Pipewire.defaultAudioSink.audio.volume;
+        input.mousePress(panelDrag, panelDrag.width / 2, panelDrag.height / 2);
+        input.mouseMove(panelDrag, panelDrag.width * 0.3, panelDrag.height * 0.3);
+        input.mouseRelease(panelDrag, panelDrag.width * 0.3, panelDrag.height * 0.3);
+        assert(Math.abs(Pipewire.defaultAudioSink.audio.volume - oldVolume) > 0.01,
+            "actual mixer slider accepts pointer drag");
+        assert(panelFader.pointerFocus && !panelFader.keyboardFocusVisible,
+            "actual mixer slider stays free of mouse focus outline");
+        assert(find(panelFader, "fixtureTooltip") === null, "actual mixer slider has no floating name text");
+        Pipewire.defaultAudioSink.audio.volume = oldVolume;
 
         // Fader clamping
         assert(testVFader.clampedValue === 0, "NaN should clamp to 0 in VFader");

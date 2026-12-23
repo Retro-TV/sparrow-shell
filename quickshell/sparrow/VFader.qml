@@ -6,7 +6,7 @@ import "Singletons"
  * tick marker. Readout stays visible at rest for scannable levels and brightens on
  * hover, focus, or drag. Supports optional secondaryLabel (e.g. media name or
  * Output/Input), passive dimming for passive capture/monitor streams, and
- * hover/focus tooltip for long truncated labels.
+ * accessible labels without floating name overlays.
  */
 Item {
     id: root
@@ -22,6 +22,12 @@ Item {
     property bool subPersistent: true
     property bool focused: false
     property bool passive: false
+    property bool pointerFocus: false
+    readonly property bool keyboardFocusVisible: activeFocus && !pointerFocus
+    onActiveFocusChanged: if (!activeFocus) pointerFocus = false
+    Accessible.role: Accessible.Slider
+    Accessible.name: root.tipTitle || root.subLabel || "Level"
+    Accessible.description: root.tipDesc || root.secondaryLabel
 
     signal moved(real v)
     signal committed(real v)
@@ -29,7 +35,7 @@ Item {
     readonly property real clampedValue: isFinite(root.value) ? Math.max(0, Math.min(1, root.value)) : 0
     readonly property bool hovered: dragArea.containsMouse || selfHover.hovered
     readonly property bool pressed: dragArea.pressed
-    readonly property bool lit: root.enabled && (focused || activeFocus || hovered || pressed)
+    readonly property bool lit: root.enabled && (focused || keyboardFocusVisible || hovered || pressed)
     readonly property bool muted: {
         const lbl = (root.valueLabel || "").trim().toLowerCase();
         return lbl === "off" || lbl === "muted";
@@ -70,13 +76,14 @@ Item {
         root.committed(v);
     }
 
-    Keys.onUpPressed: (e) => { step(2); e.accepted = true; }
-    Keys.onDownPressed: (e) => { step(-2); e.accepted = true; }
-    Keys.onLeftPressed: (e) => { step(-2); e.accepted = true; }
-    Keys.onRightPressed: (e) => { step(2); e.accepted = true; }
+    Keys.onUpPressed: (e) => { pointerFocus = false; step(2); e.accepted = true; }
+    Keys.onDownPressed: (e) => { pointerFocus = false; step(-2); e.accepted = true; }
+    Keys.onLeftPressed: (e) => { pointerFocus = false; step(-2); e.accepted = true; }
+    Keys.onRightPressed: (e) => { pointerFocus = false; step(2); e.accepted = true; }
 
     Rectangle {
         id: focusRail
+        objectName: "faderFocusRail"
         anchors.top: parent.top
         anchors.topMargin: -3 * root.s
         anchors.bottom: iconBox.bottom
@@ -84,8 +91,8 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(parent.width - 4 * root.s, 40 * root.s)
         radius: Motion.rSmall * root.s
-        color: root.activeFocus ? Qt.alpha(Theme.onGlow, 0.08) : "transparent"
-        border.width: root.activeFocus ? 1 : 0
+        color: root.keyboardFocusVisible ? Qt.alpha(Theme.onGlow, 0.08) : "transparent"
+        border.width: root.keyboardFocusVisible ? 1 : 0
         border.color: Qt.alpha(Theme.onGlow, 0.48)
         Behavior on color { ColorAnimation { duration: Motion.fast } }
     }
@@ -138,6 +145,7 @@ Item {
 
         MouseArea {
             id: dragArea
+            objectName: "levelDragArea"
             anchors.fill: parent
             anchors.margins: -10 * root.s
             enabled: root.enabled
@@ -151,7 +159,8 @@ Item {
                 root.moved(v);
             }
             onPressed: (e) => {
-                root.forceActiveFocus();
+                root.pointerFocus = true;
+                root.forceActiveFocus(Qt.MouseFocusReason);
                 setFromY(e.y);
             }
             onPositionChanged: (e) => { if (pressed) setFromY(e.y); }
@@ -233,12 +242,4 @@ Item {
         font.weight: Font.Normal
     }
 
-    Tooltip {
-        s: root.s
-        placement: "below"
-        title: root.tipTitle.length > 0 ? root.tipTitle : root.subLabel
-        desc: root.tipDesc.length > 0 ? root.tipDesc : root.secondaryLabel
-        show: (root.tipTitle.length > 0 || root.tipDesc.length > 0 || primaryLabel.truncated || secLabel.truncated)
-            && (selfHover.hovered || root.activeFocus) && !dragArea.pressed
-    }
 }

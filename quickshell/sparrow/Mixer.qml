@@ -172,12 +172,14 @@ PillSurface {
 
     readonly property var outputSinks: {
         void Pipewire.nodes.values;
+        if (!root.deviceSnapshot)
+            return [];
         var out = [];
         var all = Pipewire.nodes.values;
         for (var i = 0; i < all.length; i++) {
             var n = all[i];
             if (n && n.isSink && !n.isStream && n.audio
-                    && AudioDeviceLabels.visible(n.name, root.sink?.name, Pipewire.preferredDefaultAudioSink?.name, root.disconnectedDeviceNames))
+                    && AudioDeviceLabels.visible(n.name, root.sink?.name, Pipewire.preferredDefaultAudioSink?.name, root.deviceSnapshot.disconnected))
                 out.push(n);
         }
         out.sort((a, b) => root.deviceLabel(a).localeCompare(root.deviceLabel(b)));
@@ -186,12 +188,14 @@ PillSurface {
 
     readonly property var inputSources: {
         void Pipewire.nodes.values;
+        if (!root.deviceSnapshot)
+            return [];
         var out = [];
         var all = Pipewire.nodes.values;
         for (var i = 0; i < all.length; i++) {
             var n = all[i];
             if (n && !n.isSink && !n.isStream && n.audio && !/monitor/i.test(n.name || "")
-                    && AudioDeviceLabels.visible(n.name, root.source?.name, Pipewire.preferredDefaultAudioSource?.name, root.disconnectedDeviceNames))
+                    && AudioDeviceLabels.visible(n.name, root.source?.name, Pipewire.preferredDefaultAudioSource?.name, root.deviceSnapshot.disconnected))
                 out.push(n);
         }
         out.sort((a, b) => root.deviceLabel(a).localeCompare(root.deviceLabel(b)));
@@ -201,53 +205,97 @@ PillSurface {
     function deviceLabel(node) {
         if (!node)
             return "";
-        return AudioDeviceLabels.label(node.name || "", node.description || node.nickname || node.name || "", root.audioDeviceAliases);
+        return AudioDeviceLabels.label(node.name || "", node.description || node.nickname || node.name || "", root.deviceSnapshot ? root.deviceSnapshot.labels : ({}));
     }
 
     /** Which device dropdown is open: "out", "in", or "" for none. */
     property string openPicker: ""
 
-    property var disconnectedDeviceNames: []
-    property var audioDeviceAliases: ({})
-    onOpenPickerChanged: {
-        if (openPicker.length > 0)
-            audioPortSnapshot.running = true;
-        else
-            disconnectedDeviceNames = [];
+    // A snapshot is one atomic object. Never render the unfiltered raw
+    // endpoints while the first read is pending, or replace a good result
+    // with an empty disconnected list after a transient pactl failure.
+    property var deviceSnapshot: null
+    readonly property var disconnectedDeviceNames: deviceSnapshot ? deviceSnapshot.disconnected : []
+    readonly property var audioDeviceAliases: deviceSnapshot ? deviceSnapshot.labels : ({})
+    property bool deviceSnapshotError: false
+    property bool snapshotOutputReady: false
+    property var snapshotExitCode: null
+    property bool snapshotPending: false
+    function applyDeviceSnapshot(text, exitCode) {
+        try {
+            const value = JSON.parse(text);
+            if (exitCode !== 0 || !value || value.ok !== true
+                    || !Array.isArray(value.disconnected)
+                    || value.disconnected.some(name => typeof name !== "string")
+                    || !value.labels || typeof value.labels !== "object"
+                    || Array.isArray(value.labels)
+                    || Object.keys(value.labels).some(name => typeof value.labels[name] !== "string"))
+                throw new Error("invalid metadata");
+            deviceSnapshot = { disconnected: value.disconnected, labels: value.labels };
+            deviceSnapshotError = false;
+            return true;
+        } catch (_) {
+            deviceSnapshotError = true;
+            return false;
+        }
+    }
+    function refreshDeviceSnapshot() {
+        if (audioPortSnapshot.running || snapshotPending)
+            return;
+        snapshotPending = true;
+        snapshotOutputReady = false;
+        snapshotExitCode = null;
+        snapshotWatchdog.restart();
+        audioPortSnapshot.running = true;
+    }
+    function finishDeviceSnapshot() {
+        if (snapshotPending && snapshotOutputReady && snapshotExitCode !== null) {
+            snapshotPending = false;
+            snapshotWatchdog.stop();
+            applyDeviceSnapshot(audioPortStdout.text, snapshotExitCode);
+        }
+    }
+    onOpenPickerChanged: if (openPicker.length > 0) refreshDeviceSnapshot()
+    Timer {
+        id: snapshotWatchdog
+        interval: 4500
+        onTriggered: {
+            root.snapshotPending = false;
+            root.deviceSnapshotError = true;
+            audioPortSnapshot.running = false;
+        }
     }
     Timer {
         interval: 2000
         repeat: true
         running: root.active && root.openPicker.length > 0
-        onTriggered: audioPortSnapshot.running = true
+        onTriggered: root.refreshDeviceSnapshot()
     }
     Process {
         id: audioPortSnapshot
+        objectName: "audioDeviceSnapshotProcess"
         command: ["/usr/bin/python3", Qt.resolvedUrl("scripts/audio-port-availability.py").toString().replace(/^file:\/\//, "")]
         stdout: StdioCollector {
+            id: audioPortStdout
             onStreamFinished: {
-                if (root.openPicker.length === 0)
-                    return;
-                try {
-                    const value = JSON.parse(text);
-                    root.disconnectedDeviceNames = Array.isArray(value?.disconnected) ? value.disconnected : [];
-                    root.audioDeviceAliases = value?.labels && typeof value.labels === "object"
-                            && !Array.isArray(value.labels) ? value.labels : ({});
-                } catch (_) {
-                    root.disconnectedDeviceNames = [];
-                    root.audioDeviceAliases = ({});
-                }
+                root.snapshotOutputReady = true;
+                root.finishDeviceSnapshot();
             }
         }
         onExited: (exitCode) => {
+            root.snapshotExitCode = exitCode;
             if (exitCode !== 0) {
-                root.disconnectedDeviceNames = [];
-                root.audioDeviceAliases = ({});
-            }
+                root.snapshotPending = false;
+                snapshotWatchdog.stop();
+                root.deviceSnapshotError = true;
+            } else
+                root.finishDeviceSnapshot();
         }
     }
 
     property int focusIndex: -1
+    property bool keyboardNavigation: false
+    readonly property bool focusVisualActive: keyboardNavigation || (!isStudio && hoverIndex >= 0)
     readonly property bool backlightBrightnessAvailable: Backlight.present && Devices.brightnessctlAvailable
     readonly property int brightnessControlCount: Devices.ddcMonitors.length + (backlightBrightnessAvailable ? 1 : 0)
     readonly property bool multipleBrightnessControls: brightnessControlCount > 1
@@ -296,17 +344,25 @@ PillSurface {
         return f.mapToItem(root, f.tickCenter.x, f.tickCenter.y);
     }
 
-    ameForm: (showApps || isStudio) ? "off" : "tick"
+    ameForm: (showApps || isStudio || !focusVisualActive) ? "off" : "tick"
     amePoint: focusTickPoint
 
     readonly property int hoverIndex: !isStudio && surfaceHovered && width > 0 && faders.length > 0
         && hoverTracker.point.position.y >= classicSystemRow.y
         ? Math.max(0, Math.min(faders.length - 1, Math.floor(hoverTracker.point.position.x / (width / faders.length))))
         : -1
-    onHoverIndexChanged: if (hoverIndex >= 0 && !keyLatch.running) focusIndex = hoverIndex
+    onHoverIndexChanged: if (hoverIndex >= 0 && !keyLatch.running) {
+        keyboardNavigation = false;
+        focusIndex = hoverIndex;
+    }
 
     HoverHandler {
         id: hoverTracker
+    }
+
+    TapHandler {
+        gesturePolicy: TapHandler.DragThreshold
+        onPressedChanged: if (pressed) root.keyboardNavigation = false
     }
 
     Timer {
@@ -315,7 +371,10 @@ PillSurface {
     }
 
     onActiveChanged: {
+        keyboardNavigation = false;
         focusIndex = active ? 0 : -1;
+        if (active)
+            Qt.callLater(() => { if (root.active) root.refreshDeviceSnapshot(); });
         if (!active) {
             openPicker = "";
             appsView = false;
@@ -329,9 +388,10 @@ PillSurface {
         }
     }
 
-    function stepFocused(deltaPct) {
+    function stepFocused(deltaPct, keyboardFeedback) {
         if (showApps)
             return false;
+        keyboardNavigation = keyboardFeedback !== false;
         if (isStudio) {
             if (focusIndex === 0 && root.sink && root.sink.audio) {
                 root.sink.audio.volume = Math.max(0, Math.min(1, root.sink.audio.volume + deltaPct / 100));
@@ -356,12 +416,17 @@ PillSurface {
         const count = isStudio ? 2 : faders.length;
         if (count <= 0)
             return;
+        keyboardNavigation = true;
         focusIndex = focusIndex < 0 ? (dir > 0 ? 0 : count - 1)
                                     : (focusIndex + dir + count) % count;
         keyLatch.restart();
     }
 
-    Component.onCompleted: Devices.detect()
+    Component.onCompleted: {
+        Devices.detect();
+        if (root.active)
+            root.refreshDeviceSnapshot();
+    }
 
     property real pendingVibrance: -1
     property int pendingBacklight: -1
@@ -573,7 +638,6 @@ PillSurface {
         height: Math.max(22, 24 * root.s)
         opacity: srow.passive ? 0.72 : 1
 
-        HoverHandler { id: srowHover }
 
         InlineMuteBtn {
             id: muteBtn
@@ -635,16 +699,10 @@ PillSurface {
                 onClicked: srow.deviceRequested()
             }
 
-            Tooltip {
-                s: root.s
-                placement: "below"
-                title: srow.primaryLabel
-                desc: srow.tipDesc.length > 0 ? srow.tipDesc : srow.secondaryLabel
-                show: srowHover.hovered && (priTxt.truncated || secTxt.truncated || srow.tipDesc.length > 0)
-            }
         }
 
         HFader {
+            objectName: "studioAudioFader"
             anchors.left: labelWrap.right
             anchors.leftMargin: 8 * root.s
             anchors.right: parent.right
@@ -654,6 +712,7 @@ PillSurface {
             muted: srow.isMuted
             passive: srow.passive
             focused: srow.rowFocused
+            accessibleName: srow.primaryLabel || "Volume"
             value: srow.audio ? srow.audio.volume : 0
             valueLabel: !srow.audio ? "—" : (srow.isMuted ? "Muted" : Math.round(srow.audio.volume * 100) + "%")
             onMoved: v => { if (srow.audio) srow.audio.volume = v; }
@@ -676,7 +735,6 @@ PillSurface {
         width: parent ? parent.width : 0
         height: Math.max(22, 24 * root.s)
 
-        HoverHandler { id: vrowHover }
 
         GlyphIcon {
             id: vGlyph
@@ -731,13 +789,6 @@ PillSurface {
                 }
             }
 
-            Tooltip {
-                s: root.s
-                placement: "below"
-                title: vrow.primaryLabel
-                desc: vrow.secondaryLabel
-                show: vrowHover.hovered && (vPri.truncated || vSec.truncated)
-            }
         }
 
         HFader {
@@ -747,6 +798,7 @@ PillSurface {
             anchors.verticalCenter: parent.verticalCenter
             s: root.s
             focused: vrow.rowFocused
+            accessibleName: vrow.primaryLabel || "Level"
             value: vrow.value
             valueLabel: vrow.valueLabel
             onMoved: v => vrow.moved(v)
@@ -931,6 +983,7 @@ PillSurface {
     // ------------------------------------------------------------------
     component DeviceMenu: Item {
         id: menu
+        objectName: "audioDeviceMenu:" + kind
         property string kind: ""
         property var model: []
         property var current
@@ -977,7 +1030,8 @@ PillSurface {
             Text {
                 anchors.centerIn: parent
                 visible: menu.model.length === 0
-                text: "No devices"
+                text: root.deviceSnapshot ? "No devices"
+                    : (root.deviceSnapshotError ? "Unable to check devices" : "Checking devices…")
                 color: Theme.mutedText
                 font.family: Theme.font
                 font.pixelSize: Theme.px(10, root.s, 9.5)
@@ -1050,6 +1104,7 @@ PillSurface {
     // ------------------------------------------------------------------
     component AudioFader: VFader {
         id: audioFader
+        objectName: "audioFader"
         property var node
         property string label
         property string secLabel: ""
@@ -1173,7 +1228,7 @@ PillSurface {
                     icon: "sun"
                     subLabel: root.multipleBrightnessControls ? modelData.label : "Brightness"
                     subPersistent: root.multipleBrightnessControls
-                    focused: root.focusIndex === index
+                    focused: root.focusVisualActive && root.focusIndex === index
                     value: pct / 100
                     valueLabel: pct + "%"
                     onMoved: (v) => pct = Math.max(5, Math.min(100, Math.round(v * 100)))
@@ -1196,7 +1251,7 @@ PillSurface {
                     subLabel: root.multipleBrightnessControls ? "Built-in Display" : "Brightness"
                     tipTitle: "Built-in Display"
                     subPersistent: root.multipleBrightnessControls
-                    focused: root.focusIndex === brRep.count
+                    focused: root.focusVisualActive && root.focusIndex === brRep.count
                     value: root.previewBacklight >= 0 ? root.previewBacklight / 100 : Backlight.brightness
                     valueLabel: (root.previewBacklight >= 0 ? root.previewBacklight : Math.round(Backlight.brightness * 100)) + "%"
                     onMoved: (v) => root.previewBacklight = Math.max(1, Math.min(100, Math.round(v * 100)))
@@ -1222,7 +1277,7 @@ PillSurface {
                     icon: "monitor"
                     subLabel: "Vibrance"
                     subPersistent: true
-                    focused: root.focusIndex === root.faderCount - 3
+                    focused: root.focusVisualActive && root.focusIndex === root.faders.indexOf(vibLoader.item)
                     value: Devices.vibrance / 100
                     valueLabel: Devices.vibrance + "%"
                     onMoved: (v) => Devices.vibrance = Math.round(v * 100)
@@ -1235,7 +1290,7 @@ PillSurface {
                 width: classicSystemRow.colW
                 height: faderRow.height
                 node: root.sink
-                focused: root.focusIndex === root.faderCount - 2
+                focused: root.focusVisualActive && root.focusIndex === root.faders.indexOf(volFader)
                 label: root.deviceLabel(node) || "No output"
                 secLabel: "Output"
                 onDeviceRequested: root.openPicker = root.openPicker === "out" ? "" : "out"
@@ -1247,7 +1302,7 @@ PillSurface {
                 height: faderRow.height
                 node: root.source
                 capture: true
-                focused: root.focusIndex === root.faderCount - 1
+                focused: root.focusVisualActive && root.focusIndex === root.faders.indexOf(micFader)
                 label: root.deviceLabel(node) || "No mic"
                 secLabel: "Input"
                 onDeviceRequested: root.openPicker = root.openPicker === "in" ? "" : "in"
@@ -1461,7 +1516,7 @@ PillSurface {
                         primaryLabel: root.deviceLabel(node) || "No output"
                         secondaryLabel: "Default output"
                         showPicker: true
-                        rowFocused: root.focusIndex === 0
+                        rowFocused: root.keyboardNavigation && root.focusIndex === 0
                         onDeviceRequested: root.openPicker = root.openPicker === "out" ? "" : "out"
                     }
 
@@ -1471,7 +1526,7 @@ PillSurface {
                         primaryLabel: root.deviceLabel(node) || "No microphone"
                         secondaryLabel: "Microphone"
                         showPicker: true
-                        rowFocused: root.focusIndex === 1
+                        rowFocused: root.keyboardNavigation && root.focusIndex === 1
                         onDeviceRequested: root.openPicker = root.openPicker === "in" ? "" : "in"
                     }
                 }
@@ -1712,7 +1767,7 @@ PillSurface {
         onWheel: (event) => {
             acc += event.angleDelta.y / 120;
             const notches = Math.trunc(acc);
-            if (notches !== 0 && root.stepFocused(notches * 5))
+            if (notches !== 0 && root.stepFocused(notches * 5, false))
                 acc -= notches;
             event.accepted = true;
         }

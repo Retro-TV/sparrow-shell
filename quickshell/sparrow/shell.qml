@@ -565,9 +565,11 @@ ShellRoot {
             readonly property bool ownsTray: root.activeTray !== null && root.activeTray === pill.tray
             /** AI setup stays beside a terminal: no scrim, focus only on click. */
             readonly property bool sideBySide: surface === "ai-setup"
+            readonly property bool storageModal: !monFullscreen && !ScreenRec.folderPickerOpen
+                && CardHost.storageBackdropFor(modelData.name, pill.mode, pill.face)
             readonly property bool modal: !ScreenRec.folderPickerOpen && !sideBySide
                 && (surfaceOpen || pill.quickChoosing || root.activeTray !== null
-                    || root.peekMon === modelData.name)
+                    || root.peekMon === modelData.name || storageModal)
 
             /** A fullscreen client always owns this output; no surface or peek
              * state may summon the pill above it. */
@@ -662,7 +664,8 @@ ShellRoot {
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.keyboardFocus: !monFullscreen && !ScreenRec.folderPickerOpen
-                && (surfaceOpen || pill.quickChoosing || ownsTray) ? (sideBySide ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive) : WlrKeyboardFocus.None
+                && (surfaceOpen || pill.quickChoosing || ownsTray || storageModal)
+                ? (sideBySide ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive) : WlrKeyboardFocus.None
             WlrLayershell.namespace: "pill"
 
             anchors { top: true; left: true; right: true; bottom: true }
@@ -707,7 +710,7 @@ ShellRoot {
 
             MouseArea {
                 anchors.fill: parent
-                enabled: overlay.modal
+                enabled: overlay.modal && !overlay.storageModal
                 acceptedButtons: Qt.AllButtons
                 onPressed: (mouse) => {
                     if (root.activeTray)
@@ -733,10 +736,16 @@ ShellRoot {
                 }
             }
 
+            StorageBackdrop {
+                anchors.fill: parent
+                enabled: overlay.storageModal
+                pillRect: Qt.rect(pillRegion.x, pillRegion.y, pillRegion.width, pillRegion.height)
+            }
+
             FocusScope {
                 id: focusScope
                 anchors.fill: parent
-                focus: overlay.surfaceOpen || pill.quickChoosing || overlay.ownsTray
+                focus: overlay.surfaceOpen || pill.quickChoosing || overlay.ownsTray || overlay.storageModal
 
                 // Observe a completed outside click without taking the grab from
                 // the Pill control underneath it. A click that switches tray
@@ -778,6 +787,8 @@ ShellRoot {
                     } else if (pill.quickChoosing) {
                         ScreenRec.quickChoosing = false;
                         ScreenRec.quickScreenChoosing = false;
+                    } else if (overlay.storageModal) {
+                        CardHost.dismissStorage();
                     } else if (!pill.keybindsBack()) {
                         root.close();
                     }

@@ -16,6 +16,7 @@ ShellRoot {
     property var drives
     property var drive
     property int failures: 0
+    property int appClicks: 0
     readonly property string shots: Quickshell.env("SPARROW_SHOTS")
 
     function check(condition, message) {
@@ -120,6 +121,12 @@ ShellRoot {
             width: 700
             height: 520
             Rectangle { anchors.fill: parent; color: "#0d0b09" }
+            MouseArea { anchors.fill: parent; onClicked: test.appClicks++ }
+            StorageBackdrop {
+                anchors.fill: parent
+                enabled: CardHost.storageBackdropFor("A", a.mode, a.face)
+                pillRect: Qt.rect(a.x, a.y, a.width, a.height)
+            }
             Pill { id: a; screenName: "A"; surface: ""; anchors.horizontalCenter: parent.horizontalCenter; y: 20; s: 1 }
         }
         Item {
@@ -374,6 +381,11 @@ ShellRoot {
             }],
             [900, () => {
                 check(a.mode === "card" && a.face === "card" && b.mode === "rest", "drive card on the focused Pill only: " + a.mode + "/" + b.mode);
+                check(!CardHost.storageBackdropFor("A", a.mode, a.face), "automatic USB notification is non-modal");
+                var before = appClicks;
+                input.mouseClick(stageA, 20, 400);
+                check(appClicks === before + 1 && RemovableMedia.toastVisible, "automatic card leaves app click untouched");
+                check(!RemovableMedia.actionRunning && RemovableMedia.lastAction === "", "automatic outside click performs no storage action");
                 shot(stageA, "storage-card");
                 send(["-a", "Chat", "-t", "700", "Over", "A toast wins over the card"]);
             }],
@@ -398,9 +410,40 @@ ShellRoot {
                 a.forcePinned = true;
             }],
             [800, () => click("removable-media")],
-            [150, () => check(a.mode === "card", "USB chip brings the card back: " + a.mode)],
+            [650, () => {
+                check(a.mode === "card" && a.face === "card", "USB chip brings back explicit card: " + a.mode);
+                check(CardHost.storageBackdropFor("A", a.mode, a.face), "explicit USB card enables backdrop");
+                check(!CardHost.storageBackdropFor("B", b.mode, b.face), "explicit storage backdrop is owner-only");
+                check(RemovableMedia.toastVisible, "explicit card stays open past timeout");
+                var before = appClicks;
+                RemovableMedia.actionRunning = true;
+                input.mouseClick(stageA, 20, 400);
+                check(appClicks === before + 1 && RemovableMedia.toastVisible, "pending operation remains visible and app click passes through");
+                RemovableMedia.actionRunning = false;
+                RemovableMedia.applyActionPayload(JSON.stringify({ok:false, action:"unmount", id:"u1", busy:true, error:"Drive in use — finish file transfer"}));
+                input.mouseClick(stageA, 20, 400);
+                check(appClicks === before + 2 && RemovableMedia.toastVisible && RemovableMedia.busy, "busy warning stays visible without blocking app");
+                RemovableMedia.clearError();
+                input.mouseClick(stageA, 20, 400);
+                check(!RemovableMedia.toastVisible && appClicks === before + 2, "first explicit outside press dismisses card using ordinary popup semantics");
+                input.mouseClick(stageA, 20, 400);
+                check(appClicks === before + 3, "next click passes through immediately");
+                check(!RemovableMedia.actionRunning && RemovableMedia.lastAction === "", "dismissal invokes no storage operation");
+            }],
             [900, () => {
-                check(a.mode === "hover", "pinned Pill returns after the card: " + a.mode);
+                check(a.mode === "hover" && a.forcePinned, "pinned Pill returns after outside dismissal: " + a.mode);
+                CardHost.ttl = 8000;
+                click("removable-media");
+            }],
+            [650, () => {
+                check(CardHost.storageBackdropFor("A", a.mode, a.face), "explicit card reopened on original display");
+                outputs({ busy: true });
+            }],
+            [650, () => {
+                check(b.mode === "card" && !RemovableMedia.interactiveOpen, "retargeted USB card becomes non-modal on other display");
+                check(!CardHost.storageBackdropFor("B", b.mode, b.face), "retarget cannot steal another display's app clicks");
+                RemovableMedia.dismissToast();
+                outputs();
                 test.drives([]);
                 PaseoStatus.applyPayload('{"available":true,"ok":true,"running":2,"waiting":1,"idle":3}');
             }],

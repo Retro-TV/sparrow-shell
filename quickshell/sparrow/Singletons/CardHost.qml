@@ -21,9 +21,29 @@ Singleton {
     property bool hovered: false
     property int ttl: 8000
 
+    readonly property bool storageInteractive: kind === "storage" && RemovableMedia.interactiveOpen
+        && !RemovableMedia.actionRunning && !RemovableMedia.busy && !RemovableMedia.lastError
+
+    function storageBackdropFor(screenName, mode, face) {
+        return storageInteractive && output !== "" && output === screenName
+            && mode === "card" && face === "card";
+    }
+
+    function dismissStorage() {
+        if (!storageInteractive)
+            return false;
+        RemovableMedia.dismissToast();
+        return true;
+    }
+
     function sync() {
-        output = kind === "" ? ""
+        const nextOutput = kind === "" ? ""
             : Route.retarget([{ output: output }], Notifs.outputs, Notifs.focusedOutput)[0].output;
+        // An explicitly opened panel never makes a different monitor modal
+        // just because its original output disappears or enters fullscreen.
+        if (kind === "storage" && output !== "" && output !== nextOutput)
+            RemovableMedia.interactiveOpen = false;
+        output = nextOutput;
         if (output === "")
             hovered = false;
     }
@@ -50,10 +70,13 @@ Singleton {
 
     // Captures and recaps time themselves out in Cards.
     // Counts only while the card is really up: not under a toast, the pointer,
-    // or an eject that is still running.
+    // or an operation that is still running. Explicit idle cards stay up until
+    // outside click/Escape; automatic connection cards and safety feedback
+    // remain non-modal and retain the original timed dismissal.
     Timer {
         interval: root.ttl
         running: root.kind === "storage" && root.output !== "" && !root.hovered && !RemovableMedia.actionRunning
+            && !root.storageInteractive
             && Notifs.popups.every(p => p.output !== root.output)
         onTriggered: root.dismiss()
     }

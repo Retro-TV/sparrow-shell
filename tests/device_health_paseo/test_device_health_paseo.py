@@ -1101,6 +1101,7 @@ TestCase {
         RemovableMedia.knownMountedIds = ({});
         RemovableMedia.activeDriveId = "";
         RemovableMedia.toastVisible = false;
+        RemovableMedia.interactiveOpen = false;
         RemovableMedia.busy = false;
         RemovableMedia.lastError = "";
         RemovableMedia.listFailed = false;

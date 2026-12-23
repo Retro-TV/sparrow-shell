@@ -15,8 +15,6 @@ Item {
     property var drive: RemovableMedia.activeDrive
     property string iconName: "layers"
 
-    signal dismissed()
-
     readonly property bool hasDrive: !!root.drive && !!root.drive.id
     readonly property string driveId: hasDrive ? String(root.drive.id) : ""
     readonly property string labelText: hasDrive ? String(root.drive.label || "Removable Drive") : "Removable Drive"
@@ -240,45 +238,7 @@ Item {
                         }
                     }
                 }
-                Rectangle {
-                    id: closeBtn
-                    width: Math.round(22 * root.s)
-                    height: Math.round(22 * root.s)
-                    radius: width / 2
-                    color: closeMA.containsMouse ? Theme.frameBg : "transparent"
-                    border.width: activeFocus ? 1.5 : 0
-                    border.color: Theme.focusRing
-                    activeFocusOnTab: true
 
-                    GlyphIcon {
-                        anchors.centerIn: parent
-                        width: Math.round(11 * root.s)
-                        height: width
-                        name: "close"
-                        color: closeMA.containsMouse ? Theme.primaryText : Theme.mutedText
-                        stroke: 1.9
-                    }
-
-                    MouseArea {
-                        id: closeMA
-                        anchors.fill: parent
-                        anchors.margins: -3 * root.s
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            RemovableMedia.dismissToast();
-                            root.dismissed();
-                        }
-                    }
-
-                    Keys.onPressed: (e) => {
-                        if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
-                            RemovableMedia.dismissToast();
-                            root.dismissed();
-                            e.accepted = true;
-                        }
-                    }
-                }
             }
         }
     }

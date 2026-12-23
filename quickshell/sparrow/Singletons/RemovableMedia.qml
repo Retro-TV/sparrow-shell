@@ -22,6 +22,9 @@ Singleton {
     property var knownMountedIds: ({})
     property string activeDriveId: ""
     property bool toastVisible: false
+    // Automatic connection notifications never acquire a modal backdrop.
+    // Only the user's USB chip or next-volume click opens the interactive card.
+    property bool interactiveOpen: false
     property bool busy: false
     property string lastError: ""
     property bool listFailed: false
@@ -110,10 +113,12 @@ Singleton {
         if (at < 0 || toastVisible)
             activeDriveId = drives[(at + 1) % detectedCount].id;
         clearError();
+        interactiveOpen = true;
         toastVisible = true;
     }
 
     function dismissToast() {
+        interactiveOpen = false;
         toastVisible = false;
     }
 
@@ -157,7 +162,7 @@ Singleton {
         discoveryError = error;
         drives = [];
         activeDriveId = "";
-        toastVisible = false;
+        dismissToast();
     }
 
     function applyListPayload(text) {
@@ -206,7 +211,7 @@ Singleton {
             activeDriveId = newlyMounted || newlyDetected;
             toastVisible = true;
         } else if (activeDriveId.length > 0 && !nextDrives.some(function(d) { return d && d.id === activeDriveId; })) {
-            toastVisible = false;
+            dismissToast();
             activeDriveId = "";
         }
     }
@@ -225,7 +230,7 @@ Singleton {
             busy = false;
             lastError = "";
             if (data.action === "eject" || data.action === "unmount") {
-                toastVisible = false;
+                dismissToast();
                 if (data.id === activeDriveId)
                     activeDriveId = "";
             }

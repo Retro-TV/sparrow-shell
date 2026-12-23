@@ -194,10 +194,19 @@ def shape_usage(payload: Any) -> List[Dict[str, Any]]:
             if not isinstance(window, dict):
                 continue
             used = window.get("usedPct")
+            if used is None:
+                remaining = window.get("remainingPct")
+                if type(remaining) in (int, float) and 0 <= remaining <= 100:
+                    used = 100 - remaining
             windows.append({
                 "label": clean(window.get("label"), 32),
                 "usedPct": max(0, min(100, round(used))) if type(used) in (int, float) and float("-inf") < used < float("inf") else -1,
                 "resetsAt": clean(window.get("resetsAt"), 40),
+                "paceUsedPct": used if type(used) in (int, float) and 0 <= used <= 100 else None,
+                "durationSeconds": (window["durationSeconds"]
+                                    if type(window.get("durationSeconds")) in (int, float)
+                                    and 0 < window["durationSeconds"] < float("inf") else None),
+                "runsOutAt": clean(window.get("runsOutAt"), 40),
             })
         windows.sort(key=lambda w: -w["usedPct"])
         out.append({
@@ -205,6 +214,8 @@ def shape_usage(payload: Any) -> List[Dict[str, Any]]:
             "plan": clean(report.get("planLabel"), 24),
             "status": status,
             "fetchedAt": clean(fetched, 40),
+            "forecastAt": (clean(report.get("observedAt") or fetched, 40)
+                           if status == "available" and not item.get("forecastStale") else ""),
             "windows": windows[:MAX_WINDOWS],
             "more": max(0, len(windows) - MAX_WINDOWS),
         })

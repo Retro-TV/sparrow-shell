@@ -195,13 +195,15 @@ Singleton {
     /** A failed or older reading never replaces a good one; it only marks it. */
     function mergeUsage(next, listFailed) {
         if (listFailed && next.length === 0)
-            return usage.map(r => Object.assign({}, r, { status: "error" }));
+            return usage.map(r => Object.assign({}, r, { status: "error",
+                lastKnown: r.status === "available" || r.lastKnown === true }));
         return next.map(report => {
             const old = usage.find(r => r.source === report.source);
             if (!old || !(old.windows || []).length)
                 return report;
-            if (!(report.windows || []).length)
-                return Object.assign({}, old, { status: report.status });
+            if (report.status !== "available" || !(report.windows || []).length)
+                return Object.assign({}, old, { status: report.status === "available" ? "unknown" : report.status,
+                    lastKnown: old.status === "available" || old.lastKnown === true });
             return Date.parse(report.fetchedAt) < Date.parse(old.fetchedAt) ? old : report;
         });
     }

@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import "Singletons"
+import "AudioDeviceLabels.js" as AudioDeviceLabels
 
 /**
  * Mixer surface supporting both approved Sparrow 2.0 styles from one shared
@@ -175,7 +176,8 @@ PillSurface {
         var all = Pipewire.nodes.values;
         for (var i = 0; i < all.length; i++) {
             var n = all[i];
-            if (n && n.isSink && !n.isStream && n.audio)
+            if (n && n.isSink && !n.isStream && n.audio
+                    && AudioDeviceLabels.visible(n.name, root.sink?.name, Pipewire.preferredDefaultAudioSink?.name, root.disconnectedDeviceNames))
                 out.push(n);
         }
         out.sort((a, b) => root.deviceLabel(a).localeCompare(root.deviceLabel(b)));
@@ -188,7 +190,8 @@ PillSurface {
         var all = Pipewire.nodes.values;
         for (var i = 0; i < all.length; i++) {
             var n = all[i];
-            if (n && !n.isSink && !n.isStream && n.audio && !/monitor/i.test(n.name || ""))
+            if (n && !n.isSink && !n.isStream && n.audio && !/monitor/i.test(n.name || "")
+                    && AudioDeviceLabels.visible(n.name, root.source?.name, Pipewire.preferredDefaultAudioSource?.name, root.disconnectedDeviceNames))
                 out.push(n);
         }
         out.sort((a, b) => root.deviceLabel(a).localeCompare(root.deviceLabel(b)));
@@ -198,11 +201,51 @@ PillSurface {
     function deviceLabel(node) {
         if (!node)
             return "";
-        return node.description || node.nickname || node.name || "";
+        return AudioDeviceLabels.label(node.name || "", node.description || node.nickname || node.name || "", root.audioDeviceAliases);
     }
 
     /** Which device dropdown is open: "out", "in", or "" for none. */
     property string openPicker: ""
+
+    property var disconnectedDeviceNames: []
+    property var audioDeviceAliases: ({})
+    onOpenPickerChanged: {
+        if (openPicker.length > 0)
+            audioPortSnapshot.running = true;
+        else
+            disconnectedDeviceNames = [];
+    }
+    Timer {
+        interval: 2000
+        repeat: true
+        running: root.active && root.openPicker.length > 0
+        onTriggered: audioPortSnapshot.running = true
+    }
+    Process {
+        id: audioPortSnapshot
+        command: ["/usr/bin/python3", Qt.resolvedUrl("scripts/audio-port-availability.py").toString().replace(/^file:\/\//, "")]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (root.openPicker.length === 0)
+                    return;
+                try {
+                    const value = JSON.parse(text);
+                    root.disconnectedDeviceNames = Array.isArray(value?.disconnected) ? value.disconnected : [];
+                    root.audioDeviceAliases = value?.labels && typeof value.labels === "object"
+                            && !Array.isArray(value.labels) ? value.labels : ({});
+                } catch (_) {
+                    root.disconnectedDeviceNames = [];
+                    root.audioDeviceAliases = ({});
+                }
+            }
+        }
+        onExited: (exitCode) => {
+            if (exitCode !== 0) {
+                root.disconnectedDeviceNames = [];
+                root.audioDeviceAliases = ({});
+            }
+        }
+    }
 
     property int focusIndex: -1
     readonly property bool backlightBrightnessAvailable: Backlight.present && Devices.brightnessctlAvailable

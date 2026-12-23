@@ -66,7 +66,7 @@ On a clean compatible installation, reboot to the tuigreet login and sign in to 
 - **Wallpaper-led appearance:** still and animated wallpapers feed a Matugen palette shared by Sparrow, Niri, Kitty and Sparrow-integrated GTK apps. GTK4/libadwaita follows the dark color-scheme preference; it does not recolor every app.
 - **Working environment:** coordinated themes, cursor/fonts, portals, Xwayland via `xwayland-satellite` for legacy apps such as Steam, and a Quickshell/PAM lockscreen (Hyprlock optional).
 
-Hardware-dependent controls appear only when the required device or backend is available.
+Hardware-dependent controls appear only when the required device or backend is available. The audio picker uses clearer built-in device names and hides confirmed disconnected onboard HDMI/DisplayPort, wired headphone and headset microphone ports. Current and preferred default devices, uncertain ports and external or virtual audio routes remain visible; the picker does not disable hardware or change routing.
 
 ## Optional AI setup
 
@@ -79,7 +79,7 @@ The optional agent panel brings together:
 - Running and waiting activity across your local Paseo daemon and connected remote devices, with explicit partial/offline states.
 - Model, short task role, and Local/Remote origin in a compact, expandable ledger.
 - Clicking an active row opens that same agent conversation in Paseo. Waiting requests are reviewed in Paseo's native permission dialog.
-- Remaining five-hour and weekly usage, where the provider supplies it, with links to installed provider apps.
+- Remaining five-hour and weekly usage, where the provider supplies it, with links to installed provider apps. Meter colors reflect remaining capacity: green at 65% or more, yellow from 35% to under 65%, orange from 15% to under 35%, and red below 15%. A separate small amber dot warns when the current usage pace projects exhaustion before reset. Unknown or expired readings are neutral; recently cached readings are marked stale when applicable.
 
 The panel monitors Paseo-managed jobs, not standalone work chats outside Paseo. See the [AI setup guide](docs/AI-SETUP.md) for private multi-device connections and limitations. No credentials or paid subscriptions are bundled.
 

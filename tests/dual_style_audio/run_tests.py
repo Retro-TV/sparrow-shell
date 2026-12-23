@@ -636,6 +636,13 @@ Window {
     function runAssertions() {
         // PipeWire classification assertions
         assert(mixerSys.outputSinks.length === 2, "expected 2 real output sinks, got " + mixerSys.outputSinks.length);
+        mixerSys.disconnectedDeviceNames = ["alsa_output.hdmi"];
+        assert(mixerSys.outputSinks.length === 1 && mixerSys.outputSinks[0].name === "alsa_output.btd700",
+            "disconnected sink hidden while effective default stays visible");
+        mixerSys.disconnectedDeviceNames = ["alsa_output.btd700"];
+        assert(mixerSys.outputSinks.length === 2, "effective default never hidden");
+        mixerSys.disconnectedDeviceNames = [];
+
         assert(mixerSys.inputSources.length === 1, "expected 1 real input source (monitors excluded), got " + mixerSys.inputSources.length);
         assert(mixerSys.playbackStreams.length === 3, "expected 3 playback streams (passthrough excluded), got " + mixerSys.playbackStreams.length);
         assert(mixerSys.captureStreams.length === 3, "expected 3 capture streams, got " + mixerSys.captureStreams.length);
@@ -762,7 +769,7 @@ class DualStyleAudioTest(unittest.TestCase):
             io_mod.mkdir(parents=True)
 
             # Copy owned source files directly from the repo
-            for name in ("VFader.qml", "HFader.qml", "Mixer.qml", "SysmonSurface.qml",
+            for name in ("AudioDeviceLabels.js", "VFader.qml", "HFader.qml", "Mixer.qml", "SysmonSurface.qml",
                          "Recorder.qml", "ScrubValue.qml", "PillValueControl.qml"):
                 src = (SPARROW_DIR / name).read_text()
                 if name == "Mixer.qml":
@@ -801,7 +808,7 @@ class DualStyleAudioTest(unittest.TestCase):
             )
             (io_mod / "qmldir").write_text("module Quickshell.Io\nProcess 1.0 Process.qml\nStdioCollector 1.0 StdioCollector.qml\n")
             (io_mod / "Process.qml").write_text("import QtQuick\nItem { property var command: []; property bool running: false; property var stdout: null; property var stderr: null; signal exited(int exitCode) }\n")
-            (io_mod / "StdioCollector.qml").write_text("import QtQuick\nQtObject { property string text: '' }\n")
+            (io_mod / "StdioCollector.qml").write_text("import QtQuick\nQtObject { property string text: ''; signal streamFinished() }\n")
 
             (root / "Quickshell" / "Widgets").mkdir(parents=True)
             (root / "Quickshell" / "Widgets" / "qmldir").write_text("module Quickshell.Widgets\nClippingRectangle 1.0 ClippingRectangle.qml\n")

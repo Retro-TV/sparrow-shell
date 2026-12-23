@@ -302,8 +302,10 @@ class TestPaseoStatusScript(unittest.TestCase):
             "permit ls": self.permits,
             "usage ls": [{"sourceLabel": "Claude", "account": {"label": "me@example.com"},
                           "successfulAt": "2026-01-01T00:00:00Z",
-                          "report": {"status": "available", "planLabel": "Pro", "windows": [
-                              {"label": "Weekly", "usedPct": 5.4, "resetsAt": "2026-01-08T00:00:00Z"}]}}],
+                          "report": {"status": "available", "planLabel": "Pro",
+                                     "observedAt": "2025-12-31T23:59:30Z", "windows": [
+                              {"label": "Weekly", "usedPct": 5.4, "durationSeconds": 604800,
+                               "resetsAt": "2026-01-08T00:00:00Z", "runsOutAt": "2026-01-07T18:00:00Z"}]}}],
             "status": {"hostname": "box", "logPath": "/home/alice/log"},
             "agent open": {"agentId": "a-idle", "status": "opened"},
         }
@@ -338,11 +340,28 @@ class TestPaseoStatusScript(unittest.TestCase):
         self.assertEqual(result["agents"][2]["status"], "hibernating")
         self.assertEqual([p["requestId"] for p in result["permissions"]], ["req-1", "req-long"])
         self.assertNotIn("canApprove", json.dumps(result))
-        self.assertEqual(result["usage"][0]["windows"][0]["usedPct"], 5)
+        quota = result["usage"][0]
+        self.assertEqual(quota["forecastAt"], "2025-12-31T23:59:30Z")
+        self.assertEqual(quota["windows"][0], {
+            "label": "Weekly", "usedPct": 5, "paceUsedPct": 5.4, "durationSeconds": 604800,
+            "resetsAt": "2026-01-08T00:00:00Z", "runsOutAt": "2026-01-07T18:00:00Z",
+        })
         self.assertIn(["usage", "ls"], self.calls)
         self.assertFalse(any("--refresh" in c for c in self.calls))
         for secret in ("alice", "example.com", "ls /tmp"):
             self.assertNotIn(secret, json.dumps(result))
+
+    def test_quota_remaining_fallback_keeps_explicit_usage(self) -> None:
+        report = {"status": "available", "windows": [
+            {"label": "Weekly", "usedPct": None, "remainingPct": 24.5},
+            {"label": "Session", "usedPct": 0, "remainingPct": 1},
+            {"label": "Unknown", "remainingPct": 101},
+        ]}
+        windows = paseo_mod.shape_usage([{"report": report}])[0]["windows"]
+        by_label = {w["label"]: w for w in windows}
+        self.assertEqual(by_label["Weekly"]["paceUsedPct"], 75.5)
+        self.assertEqual(by_label["Session"]["paceUsedPct"], 0)
+        self.assertIsNone(by_label["Unknown"]["paceUsedPct"])
 
     def test_usage_refresh_is_one_explicit_read(self) -> None:
         paseo_mod.snapshot(detail=True)
@@ -753,6 +772,7 @@ QtObject {
     readonly property color accentContainer: "#633f00"
     readonly property color accentContainerInk: "#ffddb3"
     readonly property color danger: "#ffb4ab"
+    readonly property bool isLight: false
     readonly property color focusRing: "#f5bd6f"
     readonly property color iconDim: "#cdbfb4"
     readonly property color cardTop: "#302921"
@@ -1119,7 +1139,7 @@ class TestQmlLaneAndLint(unittest.TestCase):
             # Copy our new lane files into the isolated sandbox.
             for name in ("RemovableMedia.qml", "PaseoStatus.qml", "Health.qml"):
                 shutil.copy2(SINGLETONS / name, sing / name)
-            for name in ("StorageToast.qml", "HealthSurface.qml", "AgentSurface.qml"):
+            for name in ("StorageToast.qml", "HealthSurface.qml", "AgentSurface.qml", "QuotaPace.js"):
                 shutil.copy2(SPARROW / name, root / name)
 
             (root / "PillSurface.qml").write_text("import QtQuick\nItem { property real s: 1; property real mTop: 0; property real mLeft: 0; property real mRight: 0; property real mBottom: 0; property bool open: false; width: 392 }\n", encoding="utf-8")

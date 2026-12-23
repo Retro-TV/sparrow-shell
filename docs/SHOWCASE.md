@@ -73,6 +73,8 @@ These are captures of the actual Sparrow Shell running on Niri, including the cu
   </tr>
 </table>
 
+The audio picker gives built-in speakers, microphones and display outputs clearer names when supported by the device metadata. Confirmed disconnected onboard ports are hidden from the picker, not disabled; active/default, uncertain and external routes remain visible.
+
 ## Setup, monitoring and agents
 
 <table>
@@ -85,3 +87,5 @@ These are captures of the actual Sparrow Shell running on Niri, including the cu
     <td width="50%" valign="top"><img src="assets/v2/agents.webp" alt="Agent panel — native fixture with sample task and quota values"><br><sub>Agent panel — native fixture with sample task and quota values</sub></td>
   </tr>
 </table>
+
+The agent panel's capacity bars and percentage labels use green (65% and above), yellow (35%–<65%), orange (15%–<35%) and red (below 15%). A small amber dot separately indicates a supportable forecast of quota exhaustion before reset. The last known reading can stay visible during refresh; stale data is marked and an expired or unknown amount is neutral. The agent-panel screenshot uses illustrative fixture data, not a live account.

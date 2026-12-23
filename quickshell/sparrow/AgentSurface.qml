@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import "Singletons"
+import "QuotaPace.js" as QuotaPace
 
 /**
  * Glanceable Paseo pill: running counts, attention dots and the
@@ -157,6 +158,10 @@ PillSurface {
         function onChatOpened() {
             root.requestClose();
         }
+        // A refresh may deliver a sample newer than the last 15-second tick.
+        function onUsageChanged() {
+            root.now = Date.now();
+        }
     }
 
     property bool holding: false
@@ -167,6 +172,8 @@ PillSurface {
         PaseoStatus.viewers += on ? 1 : -1;
     }
     onOpenChanged: {
+        if (open)
+            now = Date.now();
         expanded = false;
         if (!open)
             PaseoStatus.endReview();
@@ -176,19 +183,23 @@ PillSurface {
     Component.onDestruction: hold(false)
 
     function reportFor(provider) {
-        if (!ready)
+        // Detail readiness belongs to the activity ledger, not the quota
+        // cache. Closing a panel drops detail while retaining quota readings.
+        if (!PaseoStatus.enabled || PaseoStatus.locked || !PaseoStatus.ok)
             return null;
         return PaseoStatus.usage.find(r => provider.source.test(r.source)) || null;
     }
 
-    /** Percent left in the tightest matching window, or -1 when unknown. */
-    function remaining(provider, report, kind) {
-        let used = -1;
+    /** Select the same tightest matching window for both value and pace. */
+    function quotaWindow(provider, report, kind) {
+        let best = null;
         for (const w of (report ? report.windows : [])) {
-            if ((!provider.window || provider.window.test(w.label)) && kind.test(w.label))
-                used = Math.max(used, w.usedPct);
+            if ((!provider.window || provider.window.test(w.label)) && kind.test(w.label)
+                    && w.usedPct >= 0 && (!best || w.usedPct > best.usedPct
+                        || (w.usedPct === best.usedPct && w.paceUsedPct > best.paceUsedPct)))
+                best = w;
         }
-        return used < 0 ? -1 : 100 - used;
+        return best;
     }
 
     /** Empty while the reading is fresh. */
@@ -226,36 +237,64 @@ PillSurface {
         id: meter
         property int value: -1
         property bool stale: false
+        property string pace: "unknown"
+        // Remaining amount and rate of spending communicate different things.
+        property real remaining: -1
+        property bool overPace: false
+        readonly property string band: QuotaPace.remainingBand(remaining)
+        readonly property color amountColor: QuotaPace.remainingColor(band, Theme.isLight, Theme.mutedText, Theme.danger)
+        property string title: ""
+        Accessible.role: Accessible.StaticText
+        Accessible.name: title + (value < 0 ? ": quota unavailable" : ": " + value + "% remaining")
+            + (stale ? ", last known reading" : "")
+            + (overPace ? ", pace may exhaust quota before reset" : "")
         width: root.cellWidth
         height: parent ? parent.height : 0
 
         Rectangle {
+            id: track
+            objectName: meter.objectName + ":track"
             anchors.left: parent.left
-            anchors.right: percent.left
-            anchors.rightMargin: 5 * root.s
+            anchors.right: warningDot.left
+            anchors.rightMargin: 2 * root.s
             anchors.verticalCenter: parent.verticalCenter
             height: Math.max(3, Math.round(4 * root.s))
             radius: height / 2
             color: Theme.hair
 
             Rectangle {
-                width: meter.value < 0 ? 0 : parent.width * meter.value / 100
+                width: meter.value < 0 ? 0 : parent.width * (meter.remaining >= 0 ? meter.remaining : meter.value) / 100
                 height: parent.height
                 radius: height / 2
-                color: meter.value <= 10 ? Theme.danger : Theme.accentFill
-                opacity: meter.stale ? 0.4 : 1
+                color: meter.amountColor
+                opacity: meter.stale ? 0.65 : 1
             }
+        }
+
+        // Amber dot sits in the existing meter cell, never replacing the
+        // amount color or changing the width when a warning appears.
+        Rectangle {
+            id: warningDot
+            objectName: meter.objectName + ":warning"
+            anchors.right: percent.left
+            anchors.rightMargin: 2 * root.s
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(4, Math.round(5 * root.s))
+            height: width
+            radius: width / 2
+            color: QuotaPace.warningColor(Theme.isLight)
+            visible: meter.overPace
         }
 
         Label {
             id: percent
+            objectName: meter.objectName + ":percent"
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             width: Math.round(30 * root.s)
             horizontalAlignment: Text.AlignRight
             text: meter.value < 0 ? "—" : meter.value + "%"
-            color: meter.value < 0 || meter.stale ? Theme.mutedText
-                : (meter.value <= 10 ? Theme.danger : Theme.primaryText)
+            color: meter.amountColor
             font.weight: Font.DemiBold
             font.features: { "tnum": 1 }
         }
@@ -785,8 +824,10 @@ PillSurface {
                 z: root.providers.length - index
                 readonly property var report: root.reportFor(modelData)
                 readonly property string age: root.staleness(report)
-                readonly property int shortLeft: root.remaining(modelData, report, /session|5-hour|5h/i)
-                readonly property int weekLeft: root.remaining(modelData, report, /week/i)
+                readonly property var shortWindow: root.quotaWindow(modelData, report, /session|5-hour|5h/i)
+                readonly property var weekWindow: root.quotaWindow(modelData, report, /week/i)
+                readonly property int shortLeft: shortWindow ? 100 - shortWindow.usedPct : -1
+                readonly property int weekLeft: weekWindow ? 100 - weekWindow.usedPct : -1
                 readonly property bool silent: shortLeft < 0 && weekLeft < 0
 
                 width: content.width
@@ -861,11 +902,21 @@ PillSurface {
                     spacing: root.gap
 
                     Meter {
+                        objectName: "quota:" + line.modelData.name + ":short"
+                        title: line.modelData.name + " five-hour quota"
                         value: line.shortLeft
+                        remaining: QuotaPace.remainingValue(line.shortWindow, line.report, root.now)
+                        pace: QuotaPace.tone(line.shortWindow, line.report, root.now)
+                        overPace: QuotaPace.overPace(line.shortWindow, line.report, root.now)
                         stale: line.age !== ""
                     }
                     Meter {
+                        objectName: "quota:" + line.modelData.name + ":week"
+                        title: line.modelData.name + " weekly quota"
                         value: line.weekLeft
+                        remaining: QuotaPace.remainingValue(line.weekWindow, line.report, root.now)
+                        pace: QuotaPace.tone(line.weekWindow, line.report, root.now)
+                        overPace: QuotaPace.overPace(line.weekWindow, line.report, root.now)
                         stale: line.age !== ""
                     }
                 }

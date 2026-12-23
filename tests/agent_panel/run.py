@@ -335,6 +335,95 @@ ShellRoot {
 
     readonly property string longModel: "unknown-model-v9-experimental-extra-long"
     property real scrolled: 0
+    function quota(provider, kind, value, pace, stale, band, warning) {
+        const name = "quota:" + provider + ":" + kind;
+        const meter = find(panel, name), mark = find(panel, name + ":warning");
+        const track = find(panel, name + ":track"), percent = find(panel, name + ":percent");
+        return meter && mark && track && percent && track.width > 0
+            && track.x + track.width <= mark.x - 0.5
+            && mark.x + mark.width <= percent.x - 0.5 && meter.value === value && meter.pace === pace && meter.stale === stale
+            && meter.band === band && meter.overPace === warning && mark.visible === warning;
+    }
+    function quotaColors(stale) {
+        return quota("GPT", "short", 96, "onTrack", stale, "green", false)
+            && quota("GPT", "week", 56, "onTrack", stale, "yellow", false)
+            && quota("Claude", "short", 100, "onTrack", stale, "green", false)
+            && quota("Claude", "week", 88, "onTrack", stale, "green", false)
+            && quota("Gemini", "short", 100, "onTrack", stale, "green", false)
+            && quota("Gemini", "week", 78, "danger", stale, "green", !stale);
+    }
+    property var quotaSteps: [
+        () => {
+            PaseoStatus.enabled = true;
+            const sample = Date.now();
+            const date = new Date(sample).toISOString();
+            function win(label, used, seconds, elapsedFraction) {
+                return { label: label, usedPct: used, paceUsedPct: used,
+                    durationSeconds: seconds,
+                    resetsAt: new Date(sample + seconds * 1000 * (1 - elapsedFraction)).toISOString() };
+            }
+            function report(source, windows) {
+                return { source: source, status: "available", fetchedAt: date, forecastAt: date, windows: windows };
+            }
+            state(0, 0, 0, [], 0, false, { usage: [
+                report("Codex", [win("5-hour", 4, 18000, 0.1), win("Weekly", 44, 604800, 0.55)]),
+                report("Claude", [{label: "Session", usedPct: 0, paceUsedPct: 0}, win("Weekly", 12, 604800, 0.2)]),
+                report("Antigravity", [win("Gemini · 5h", 0, 18000, 0), win("Gemini · Weekly", 22, 604800, 0.2)])
+            ] });
+        },
+        () => {
+            check(quotaColors(false), "fresh remaining colors, two untouched green windows, Gemini green plus amber pace marker");
+            shot("quota-fresh");
+            panel.open = false;
+        },
+        () => {
+            check(!PaseoStatus.detailed && PaseoStatus.usage.length === 3, "detail clears while quota is retained");
+            panel.open = true;
+            check(!panel.ready && quotaColors(false), "reopened cached meters retain color while detail pending");
+        },
+        () => {
+            check(quotaColors(false), "cached meters retain color during pending poll");
+            PaseoStatus.applyUsage("");
+        },
+        () => {
+            check(quotaColors(true), "refresh error retains bounded last-known amounts but suppresses warning marker");
+            shot("quota-cached");
+        },
+        () => {
+            panel.now = Date.now() + 16 * 60 * 1000;
+            check(quota("GPT", "short", 96, "unknown", true, "unknown", false)
+                && quota("Claude", "short", 100, "unknown", true, "unknown", false)
+                && quota("Gemini", "week", 78, "unknown", true, "unknown", false), "old sample becomes neutral with age and no warning");
+            panel.now = Date.now();
+            PaseoStatus.locked = true;
+            check(quota("GPT", "short", -1, "unknown", false, "unknown", false), "lock hides cached quotas");
+            PaseoStatus.locked = false;
+        },
+        () => {
+            const sample = new Date().toISOString();
+            function win(label, remaining) {
+                return { label: label, usedPct: 100 - remaining, paceUsedPct: 100 - remaining };
+            }
+            function report(source, windows) {
+                return { source: source, status: "available", fetchedAt: sample, windows: windows };
+            }
+            state(0, 0, 0, [], 0, false, { usage: [
+                report("Codex", [win("5-hour", 65), win("Weekly", 35)]),
+                report("Claude", [win("Session", 15), win("Weekly", 14)]),
+                report("Antigravity", [win("Gemini · 5h", 64), win("Gemini · Weekly", 34)])
+            ] });
+        },
+        () => {
+            check(quota("GPT", "short", 65, "unknown", false, "green", false)
+                && quota("GPT", "week", 35, "unknown", false, "yellow", false)
+                && quota("Claude", "short", 15, "unknown", false, "orange", false)
+                && quota("Claude", "week", 14, "unknown", false, "red", false)
+                && quota("Gemini", "short", 64, "unknown", false, "yellow", false)
+                && quota("Gemini", "week", 34, "unknown", false, "orange", false),
+                "remaining thresholds independent of unknown pace");
+            shot("quota-thresholds");
+        }
+    ]
     property var steps: [
         () => {
             PaseoStatus.enabled = true;
@@ -450,7 +539,8 @@ ShellRoot {
     Timer {
         interval: 500; running: true; repeat: true
         onTriggered: {
-            const all = test.steps.concat(test.reviewSteps);
+            const all = Quickshell.env("QUOTA_ONLY") === "1"
+                ? test.quotaSteps : test.quotaSteps.concat(test.steps, test.reviewSteps);
             if (test.index < all.length)
                 all[test.index++]();
             else
@@ -472,7 +562,8 @@ def main() -> int:
         (runtime / "panel-test.qml").write_text(QML)
         out = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else tmp / "shots"
         out.mkdir(parents=True, exist_ok=True)
-        for zoom in ("1", "1.25"):
+        quota_only = os.environ.get("SPARROW_QUOTA_ONLY") == "1"
+        for zoom in os.environ.get("SPARROW_PANEL_SCALES", "1 1.25").split():
             root = tmp / zoom
             env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen", "ZOOM": zoom,
                    "SHOTS": str(out / zoom), "CONTROL": str(root / "control"), "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={root}/none"}
@@ -481,6 +572,7 @@ def main() -> int:
                 (root / key.lower()).mkdir(mode=0o700, parents=True)
                 env[key] = str(root / key.lower())
             env["XDG_DATA_DIRS"] = str(root / "none")
+            env["QUOTA_ONLY"] = "1" if quota_only else "0"
             (out / zoom).mkdir(exist_ok=True)
             apps = root / "xdg_data_home/applications"
             apps.mkdir()
@@ -506,7 +598,7 @@ def main() -> int:
             started = launched.read_text().split() if launched.exists() else []
             print(f"launched: {started}")
             failures += sum(c.startswith("NOT OK") for c in checks) + len(errors)
-            failures += started != ["chatgpt"] or len(checks) < 55
+            failures += (started != [] or len(checks) < 8) if quota_only else (started != ["chatgpt"] or len(checks) < 55)
     print("AGENT_PANEL_" + ("FAIL" if failures else "PASS"))
     return 1 if failures else 0
 

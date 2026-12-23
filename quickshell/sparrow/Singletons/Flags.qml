@@ -188,7 +188,7 @@ Singleton {
             property bool reduceMotion: false
             /** Opt-in, memory-only text history. The launcher warns before turning it on. */
             property bool clipboardHistory: false
-            /** Opt-in, counts-only Paseo agent badge. */
+            /** Opt-in local Paseo badge and agent panel. */
             property bool paseoEnabled: false
             property string uiFont: ""
             /** Offset from Niri's normal layout gap between Pill and tiled windows. */

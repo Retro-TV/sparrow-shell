@@ -241,6 +241,12 @@ ShellRoot {
     }
 
     Binding {
+        target: PaseoStatus
+        property: "locked"
+        value: ScreenLock.locked
+    }
+
+    Binding {
         target: Notifs
         property: "inboxOpen"
         value: root.openSurface === "link"
@@ -311,6 +317,8 @@ ShellRoot {
         }
         if (root.openSurface === "getting-started" && surface !== "getting-started")
             Flags.completeOnboarding();
+        if (root.openSurface === "ai-setup" && surface !== "ai-setup")
+            AiSetup.dismiss();
         root.openMon = mon;
         root.openSurface = surface;
     }
@@ -322,6 +330,8 @@ ShellRoot {
         }
         if (root.openSurface === "getting-started")
             Flags.completeOnboarding();
+        if (root.openSurface === "ai-setup")
+            AiSetup.dismiss();
         root.openMon = "";
         root.openSurface = "";
         root.tryAutoOpenOnboarding();
@@ -332,6 +342,7 @@ ShellRoot {
         ready[screenName] = true;
         root.readyPillScreens = ready;
         root.tryAutoOpenOnboarding();
+        root.tryAutoOpenAiSetup();
     }
 
     function tryAutoOpenOnboarding() {
@@ -346,6 +357,28 @@ ShellRoot {
             return;
         root.autoOnboardingOpened = true;
         root.toggleSurface(screenName, "getting-started");
+    }
+
+    /**
+     * Offer the optional AI setup once per wizard version, at a calm moment.
+     * Never in the same session as Getting Started, over a lock or fullscreen.
+     */
+    function tryAutoOpenAiSetup() {
+        if (!AiSetup.autoPending || ScreenLock.locked || root.openSurface.length > 0
+                || root.autoOnboardingOpened || !Flags.onboardingStateReady
+                || Flags.onboardingAutoPending)
+            return;
+        var screenName = root.focusedScreenName();
+        if (!screenName || !root.readyPillScreens[screenName]
+                || root.hasFullscreenToplevelOnScreen(screenName))
+            return;
+        if (AiSetup.claimAutoShow())
+            root.toggleSurface(screenName, "ai-setup");
+    }
+
+    Connections {
+        target: AiSetup
+        function onAutoPendingChanged() { root.tryAutoOpenAiSetup(); }
     }
 
     onOpenSurfaceChanged: root.tryAutoOpenOnboarding()
@@ -530,7 +563,9 @@ ShellRoot {
             readonly property string surface: root.openMon === modelData.name ? root.openSurface : ""
             readonly property bool surfaceOpen: surface.length > 0
             readonly property bool ownsTray: root.activeTray !== null && root.activeTray === pill.tray
-            readonly property bool modal: !ScreenRec.folderPickerOpen
+            /** AI setup stays beside a terminal: no scrim, focus only on click. */
+            readonly property bool sideBySide: surface === "ai-setup"
+            readonly property bool modal: !ScreenRec.folderPickerOpen && !sideBySide
                 && (surfaceOpen || pill.quickChoosing || root.activeTray !== null
                     || root.peekMon === modelData.name)
 
@@ -627,7 +662,7 @@ ShellRoot {
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.keyboardFocus: !monFullscreen && !ScreenRec.folderPickerOpen
-                && (surfaceOpen || pill.quickChoosing || ownsTray) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+                && (surfaceOpen || pill.quickChoosing || ownsTray) ? (sideBySide ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive) : WlrKeyboardFocus.None
             WlrLayershell.namespace: "pill"
 
             anchors { top: true; left: true; right: true; bottom: true }

@@ -24,6 +24,7 @@ singleton Parking 1.0 Parking.qml
 singleton ClipboardHistory 1.0 ClipboardHistory.qml
 singleton RemovableMedia RemovableMedia.qml
 singleton PaseoStatus PaseoStatus.qml
+singleton AiSetup AiSetup.qml
 singleton Health Health.qml
 singleton CardHost CardHost.qml
 singleton Cards Cards.qml

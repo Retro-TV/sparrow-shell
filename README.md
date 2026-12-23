@@ -52,6 +52,12 @@ manager setups are preserved unless you explicitly choose Sparrow's login
 integration. The installer prepares tty2 as a recovery console before changing
 login-manager ownership.
 
+## Optional AI setup
+
+Paseo, Codex, Claude Code, Antigravity and Tailscale are all optional, and the
+installer adds none of them. **Settings → AI Setup** shows what is ready and the
+next command for what is not. See [docs/AI-SETUP.md](docs/AI-SETUP.md).
+
 ## What is Sparrow?
 
 Sparrow is a Quickshell shell/interface designed around the Niri Wayland

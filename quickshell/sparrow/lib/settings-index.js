@@ -13,6 +13,7 @@ var ENTRIES = [
     { id: "idle", title: "Idle / Lock", keywords: "sleep suspend screen timeout", glyph: "lock", route: "idlelock" },
     { id: "apikeys", title: "API Keys", keywords: "wallhaven token", glyph: "lock", route: "api-keys" },
     { id: "start", title: "Getting Started", keywords: "help welcome onboarding", glyph: "sparkles", route: "getting-started" },
+    { id: "aisetup", title: "AI Setup", keywords: "agents paseo codex claude gemini tailscale wizard", glyph: "sparkles", route: "ai-setup" },
     { id: "wallpaper", title: "Wallpaper", keywords: "background picture", glyph: "layers", route: "wallpaper" },
     { id: "mixer", title: "Mixer", keywords: "volume audio sound microphone brightness", glyph: "mixer", route: "mixer" },
     { id: "recorder", title: "Recorder", keywords: "record screen capture video", glyph: "video", route: "recorder" },

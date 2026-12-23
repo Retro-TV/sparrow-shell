@@ -122,6 +122,7 @@ Item {
     readonly property bool apiKeysOpen: surface === "api-keys"
     readonly property bool fontpickerOpen: surface === "fontpicker"
     readonly property bool gettingStartedOpen: surface === "getting-started"
+    readonly property bool aiSetupOpen: surface === "ai-setup"
     readonly property bool settingsLike: settingsOpen || appearanceOpen
         || lookOpen || inputOpen || displayOpen || pillsettingsOpen || idlelockOpen || apiKeysOpen || fontpickerOpen
     readonly property bool hasMedia: Players.list.length > 0
@@ -209,7 +210,7 @@ Item {
     readonly property real recorderW: 384 * s
     readonly property real sysmonW: 392 * s
     readonly property real diagnosticsW: 392 * s
-    readonly property real agentsW: 320 * s
+    readonly property real agentsW: 280 * s
     /** Outer size per card kind; captures and recaps are as tall as their content. */
     readonly property size cardSize: {
         if (CardHost.shownKind === "storage")
@@ -224,6 +225,7 @@ Item {
     readonly property real idlelockW: 392 * s
     readonly property real fontpickerW: 360 * s
     readonly property real gettingStartedW: 472 * s
+    readonly property real aiSetupW: 440 * s
     readonly property real toastW: 342 * s
     readonly property real quickChooseW: 344 * s
     readonly property real quickChooseH: 76 * s
@@ -288,6 +290,7 @@ Item {
         idlelock:   { size: () => Qt.size(idlelockW, surfaceItem(ldIdlelock).implicitHeight + 29 * s), ame: () => surfaceItem(ldIdlelock) },
         "api-keys": { size: () => Qt.size(settingsW, surfaceItem(ldApiKeys).implicitHeight + 29 * s), ame: () => surfaceItem(ldApiKeys) },
         fontpicker: { size: () => Qt.size(fontpickerW, surfaceItem(ldFontpicker).implicitHeight + 29 * s), ame: () => surfaceItem(ldFontpicker) },
+        "ai-setup": { size: () => Qt.size(aiSetupW, surfaceItem(ldAiSetup).implicitHeight + 29 * s), ame: () => surfaceItem(ldAiSetup) },
         "getting-started": { size: () => Qt.size(gettingStartedW, surfaceItem(ldGettingStarted).implicitHeight + 29 * s), ame: () => surfaceItem(ldGettingStarted) }
     })
 
@@ -2145,6 +2148,17 @@ Item {
             open: pill.fontpickerOpen
             onRequestClose: pill.requestClose()
             onRequestSurface: (name) => pill.requestSurface(name)
+        }
+    }
+
+    PillFace {
+        id: ldAiSetup
+        host: pill
+        face: "ai-setup"
+        sourceComponent: AiSetupSurface {
+            s: pill.s
+            open: pill.aiSetupOpen
+            onRequestClose: pill.requestClose()
         }
     }
 

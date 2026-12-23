@@ -23,6 +23,7 @@ SettingsSurface {
         { item: idleRow, kind: "nav", surface: "idlelock" },
         { item: apiKeysRow, kind: "nav", surface: "api-keys" },
         { item: gettingStartedRow, kind: "nav", surface: "getting-started" },
+        { item: aiSetupRow, kind: "nav", surface: "ai-setup" },
         { item: diagnosticsRow, kind: "nav", surface: "diagnostics" }
     ]
 
@@ -168,6 +169,21 @@ SettingsSurface {
                 height: 16 * root.s
                 name: "chevron-right"
                 color: root.focusRowItem === gettingStartedRow ? Theme.cream : Theme.iconDim
+                stroke: 2.2
+            }
+        }
+
+        SettingsRow {
+            id: aiSetupRow
+            surface: root
+            icon: "sparkles"
+            name: "AI Setup"
+
+            GlyphIcon {
+                width: 16 * root.s
+                height: 16 * root.s
+                name: "chevron-right"
+                color: root.focusRowItem === aiSetupRow ? Theme.cream : Theme.iconDim
                 stroke: 2.2
             }
         }

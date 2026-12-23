@@ -169,15 +169,20 @@ Item {
         property bool expanded: false
         readonly property bool validEntry: entryData !== null && entryData !== undefined
             && typeof entryData === "object"
-        readonly property var safeEntryData: validEntry ? entryData : ({
-            isSeparator: false,
-            icon: "",
-            text: "",
-            enabled: false,
-            hasChildren: false,
-            buttonType: QsMenuButtonType.None,
-            checkState: Qt.Unchecked
-        })
+        // A plain-value copy: a var holding the menu entry itself reads null as
+        // soon as the entry is destroyed, before any guard binding re-runs.
+        readonly property var safeEntryData: {
+            const e = validEntry ? entryData : null;
+            return {
+                isSeparator: e?.isSeparator ?? false,
+                icon: e?.icon ?? "",
+                text: e?.text ?? "",
+                enabled: e?.enabled ?? false,
+                hasChildren: e?.hasChildren ?? false,
+                buttonType: e?.buttonType ?? QsMenuButtonType.None,
+                checkState: e?.checkState ?? Qt.Unchecked
+            };
+        }
         signal activated()
 
         readonly property bool actionable: visible && !safeEntryData.isSeparator && safeEntryData.enabled
@@ -449,7 +454,7 @@ Item {
                                     entryData: modelData
                                     onActivated: {
                                         if (validEntry && !safeEntryData.hasChildren) {
-                                            safeEntryData.triggered();
+                                            entryData.triggered();
                                             tray.dismissMenu();
                                         }
                                     }

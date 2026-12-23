@@ -182,6 +182,8 @@ Item {
         state = Path(env["XDG_STATE_HOME"]) / "sparrow-shell"
         state.mkdir()
         (state / "flags.json").write_text(json.dumps({"dnd": False, "musicViz": False}))
+        # The one-time AI setup offer has its own test (tests/ai_setup/run.py).
+        (state / "ai-setup.json").write_text(json.dumps({"seenVersion": 999}))
         if "--shell" in sys.argv or "--shell-storm" in sys.argv:
             # Real outputs are always named; offscreen's default screen is not.
             screens = root / "screens.json"

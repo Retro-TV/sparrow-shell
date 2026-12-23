@@ -164,6 +164,8 @@ def main():
             shots = Path(sys.argv[1]).resolve()
             shots.mkdir(parents=True, exist_ok=True)
             env["SPARROW_SHOTS"] = str(shots)
+        # The one-time AI setup offer has its own test (tests/ai_setup/run.py).
+        (state / "ai-setup.json").write_text(json.dumps({"seenVersion": 999}))
         (state / "flags.json").write_text(json.dumps({
             "uiScale": 0.85, "musicViz": False,
             "pillByOutput": {"TEST-B": {"uiScale": 1.2}}

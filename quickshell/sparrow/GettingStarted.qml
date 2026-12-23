@@ -326,6 +326,16 @@ PillSurface {
 
         Item { width: 1; height: 9 * root.s }
 
+        ActionButton {
+            s: root.s
+            compact: true
+            glyph: "sparkles"
+            text: "Optional AI setup"
+            onClicked: root.activateAction("ai-setup")
+        }
+
+        Item { width: 1; height: 9 * root.s }
+
         Text {
             width: parent.width
             text: "Open the gear for settings. Wallpaper colors adapt automatically across the shell."

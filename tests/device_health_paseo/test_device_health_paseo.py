@@ -280,61 +280,121 @@ class TestRemovableMediaScript(unittest.TestCase):
 
 
 class TestPaseoStatusScript(unittest.TestCase):
-    def test_extracts_json_after_noisy_logs_and_strips_fields(self) -> None:
-        noisy = (
-            "[linux-sandbox] enabled: user namespaces available\n"
-            "00:31:07.138 › [desktop] app startup { version: '0.22.3' }\n"
-            '[{"id":"secret-id","name":"Private Project","cwd":"/home/alice/secret","status":"running"},'
-            ' {"id":"id-2","prompt":"secret prompt","status":"waiting"},'
-            ' {"id":"id-3","status":"needs_input"},'
-            ' {"id":"id-4","status":"idle"}]\n'
-        )
-        payload = paseo_mod.extract_json_payload(noisy)
-        self.assertEqual(paseo_mod.summarize_agents(payload), (1, 2, 1))
+    AGENTS = [
+        {"id": "a-run", "name": "Runner", "status": "running", "provider": "claude/opus",
+         "cwd": "/home/alice/secret", "archivedAt": None},
+        {"id": "a-idle", "name": "Idle", "status": "idle", "provider": "codex/x"},
+        {"id": "a-odd", "name": "Odd", "status": "hibernating", "provider": "codex/x"},
+        {"id": "a-closed", "name": "Closed", "status": "closed"},
+        {"id": "a-old", "name": "Old", "status": "idle", "archivedAt": "2026-01-01T00:00:00Z"},
+    ] + [{"id": f"closed-{i}", "status": "closed"} for i in range(18)]
+    PERMITS = [
+        {"id": "req-1", "agentId": "a-idle", "name": "Bash", "description": "ls /tmp"},
+        {"id": "req-long", "agentId": "a-run", "name": "Bash", "description": "x" * 500},
+        {"id": "req-closed", "agentId": "a-closed", "name": "Bash", "description": "ls"},
+    ]
 
-    def test_run_paseo_status_handles_absent_timeout_failure_and_ok(self) -> None:
-        with mock.patch.object(paseo_mod.shutil, "which", return_value=None):
-            absent = paseo_mod.run_paseo_status()
+    def setUp(self) -> None:
+        self.calls = []
+        self.permits = [dict(p) for p in self.PERMITS]
+        self.replies = {
+            "ls": self.AGENTS,
+            "permit ls": self.permits,
+            "usage ls": [{"sourceLabel": "Claude", "account": {"label": "me@example.com"},
+                          "successfulAt": "2026-01-01T00:00:00Z",
+                          "report": {"status": "available", "planLabel": "Pro", "windows": [
+                              {"label": "Weekly", "usedPct": 5.4, "resetsAt": "2026-01-08T00:00:00Z"}]}}],
+            "status": {"hostname": "box", "logPath": "/home/alice/log"},
+            "agent open": {"agentId": "a-idle", "status": "opened"},
+        }
+
+        def fake_run(cli, args, timeout):
+            self.calls.append(args)
+            key = " ".join(args[:2]) if args[0] in ("permit", "usage", "host", "agent") else args[0]
+            reply = self.replies.get(key, {})
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        for patcher in (mock.patch.object(paseo_mod, "find_cli", return_value="/fake/paseo"),
+                        mock.patch.object(paseo_mod, "run_cli", side_effect=fake_run)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def mutations(self):
+        return [c for c in self.calls if c[0] == "stop" or c[:2] in (["permit", "allow"], ["permit", "deny"])]
+
+    def test_counts_exclude_closed_keep_unknown_and_carry_no_identifiers(self) -> None:
+        result = paseo_mod.snapshot()
         self.assertEqual(
-            absent,
-            {"available": False, "ok": False, "running": 0, "waiting": 0, "idle": 0, "error": "cli_absent"},
-        )
+            (result["running"], result["waiting"], result["idle"], result["unknown"]), (0, 2, 0, 1))
+        for secret in ("a-run", "Runner", "secret", "ls /tmp"):
+            self.assertNotIn(secret, json.dumps(result))
+        self.assertEqual(self.mutations(), [])
 
-        with mock.patch.object(paseo_mod.shutil, "which", return_value="/bin/paseo"), mock.patch.object(
-            paseo_mod.subprocess,
-            "run",
-            side_effect=subprocess.TimeoutExpired(cmd="paseo", timeout=5),
-        ):
-            timed_out = paseo_mod.run_paseo_status(timeout_seconds=5)
-        self.assertEqual(timed_out["error"], "timeout")
-        self.assertFalse(timed_out["ok"])
+    def test_detail_is_allowlisted_and_contains_no_approval_controls(self) -> None:
+        result = paseo_mod.snapshot(detail=True)
+        self.assertEqual([a["id"] for a in result["agents"]], ["a-run", "a-idle", "a-odd"])
+        self.assertEqual(result["agents"][2]["status"], "hibernating")
+        self.assertEqual([p["requestId"] for p in result["permissions"]], ["req-1", "req-long"])
+        self.assertNotIn("canApprove", json.dumps(result))
+        self.assertEqual(result["usage"][0]["windows"][0]["usedPct"], 5)
+        self.assertIn(["usage", "ls"], self.calls)
+        self.assertFalse(any("--refresh" in c for c in self.calls))
+        for secret in ("alice", "example.com"):
+            self.assertNotIn(secret, json.dumps(result))
 
-        with mock.patch.object(paseo_mod.shutil, "which", return_value="/bin/paseo"), mock.patch.object(
-            paseo_mod.subprocess,
-            "run",
-            return_value=SimpleNamespace(returncode=1, stdout="", stderr="/secret/path failure"),
-        ):
-            failed = paseo_mod.run_paseo_status()
-        self.assertEqual(failed["error"], "cli_failed")
-        self.assertNotIn("secret", json.dumps(failed))
+    def test_usage_refresh_is_one_explicit_read(self) -> None:
+        paseo_mod.snapshot(detail=True)
+        self.assertNotIn(["usage", "ls", "--refresh"], self.calls)
+        self.calls.clear()
+        result = paseo_mod.refresh_usage()
+        self.assertEqual(self.calls, [["usage", "ls", "--refresh"]])
+        self.assertEqual(result["usage"][0]["source"], "Claude")
+        self.assertNotIn("example.com", json.dumps(result))
+        self.replies["usage ls"] = paseo_mod.PaseoError("timeout")
+        self.assertEqual(paseo_mod.refresh_usage(), {"ok": False, "error": "timeout"})
 
-        sample_stdout = (
-            "00:31:07 › startup noise\n"
-            '{"agents":[{"name":"leak","path":"/home/secret","status":"working"},'
-            '{"title":"leak2","state":"awaiting_approval"}]}\n'
-        )
-        with mock.patch.object(paseo_mod.shutil, "which", return_value="/bin/paseo"), mock.patch.object(
-            paseo_mod.subprocess,
-            "run",
-            return_value=SimpleNamespace(returncode=0, stdout=sample_stdout, stderr=""),
-        ):
-            ok = paseo_mod.run_paseo_status()
-        self.assertEqual(
-            ok,
-            {"available": True, "ok": True, "running": 1, "waiting": 1, "idle": 0, "error": ""},
-        )
-        self.assertNotIn("leak", json.dumps(ok))
-        self.assertNotIn("/home/secret", json.dumps(ok))
+    def test_partial_and_total_failures_are_explicit(self) -> None:
+        self.replies["permit ls"] = paseo_mod.PaseoError("timeout")
+        self.assertEqual(paseo_mod.snapshot()["permitsError"], "timeout")
+        self.replies["ls"] = paseo_mod.PaseoError("cli_failed")
+        result = paseo_mod.snapshot(detail=True)
+        self.assertEqual((result["ok"], result["error"]), (False, "cli_failed"))
+        self.assertNotIn("agents", result)
+        with mock.patch.object(paseo_mod, "find_cli", return_value=None):
+            self.assertEqual(paseo_mod.snapshot()["error"], "cli_absent")
+
+    def test_open_rechecks_full_id_and_never_mutates(self) -> None:
+        for bad in ("a-id", "a-closed", "--all", ""):
+            self.assertFalse(paseo_mod.open_agent(bad, 5)["ok"], bad)
+        self.assertFalse(any(c[:2] == ["agent", "open"] for c in self.calls))
+        self.assertTrue(paseo_mod.open_agent("a-idle", 5)["ok"])
+        self.assertEqual(self.calls[-1], ["agent", "open", "a-idle"])
+        self.replies["agent open"] = {"agentId": "other", "status": "opened"}
+        self.assertEqual(paseo_mod.open_agent("a-idle", 5)["error"], "open_failed")
+        self.assertEqual(self.mutations(), [])
+
+    def test_mutation_commands_are_unavailable(self) -> None:
+        for action in ("approve", "deny", "stop"):
+            with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+                paseo_mod.main(["act", action, "--agent", "a-idle"])
+        self.assertEqual(self.calls, [])
+
+
+class TestPaseoCli(unittest.TestCase):
+    def test_desktop_shim_is_never_selected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            shim = Path(tmp) / "Paseo.AppImage"
+            shim.write_text("")
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(paseo_mod.Path, "home", return_value=Path(tmp)), \
+                    mock.patch.object(paseo_mod.Path, "is_file", return_value=False), \
+                    mock.patch.object(paseo_mod.shutil, "which", return_value=str(shim)):
+                self.assertIsNone(paseo_mod.find_cli())
+
+    def test_noisy_output_still_parses(self) -> None:
+        self.assertEqual(paseo_mod.extract_json_payload("00:31 startup { v: 1 }\n[1]\n"), [1])
 
 
 STUB_THEME = """\
@@ -342,6 +402,10 @@ pragma Singleton
 import QtQuick
 QtObject {
     readonly property string font: "Sans"
+    readonly property real headingSize: 10
+    readonly property int headingWeight: Font.DemiBold
+    readonly property color subtle: "#a99c91"
+    readonly property color disabledText: "#888888"
     readonly property color primaryText: "#f4ddd4"
     readonly property color secondaryText: "#d8bdb3"
     readonly property color mutedText: "#9c8f80"
@@ -498,6 +562,96 @@ import "Singletons"
 
 TestCase {
     name: "DeviceHealthPaseo"
+    when: windowShown
+    visible: true
+    width: 460
+    height: 520
+
+    Component {
+        id: agentPanel
+        AgentSurface { open: true }
+    }
+
+    function test_agent_panel_layout() {
+        const panel = createTemporaryObject(agentPanel, this, { s: 1.25, width: 425 });
+        verify(panel);
+        PaseoStatus.enabled = true;
+        PaseoStatus.applyPayload(JSON.stringify({
+            available: true, ok: true, detail: true,
+            agents: [{ id: "fixture", name: "Long agent name ".repeat(10), state: "running" }],
+            permissions: [{ agentId: "fixture", agentName: "Fixture", tool: "Bash",
+                description: "Long request summary ".repeat(15) }],
+            usage: [{ source: "Fixture provider", status: "available", fetchedAt: "2026-01-01",
+                windows: [{ label: "Weekly", usedPct: 55 }] }]
+        }));
+        verify(panel.ready);
+        tryVerify(() => panel.implicitHeight > 100 && panel.implicitHeight < 500,
+                  1000, "Panel height: " + panel.implicitHeight);
+        PaseoStatus.applyPayload(JSON.stringify({ available: true, ok: false }));
+        verify(!panel.ready);
+        compare(PaseoStatus.agents.length, 0);
+    }
+
+    function openPanel(fetchedAt) {
+        PaseoStatus.viewers += 1;
+        PaseoStatus.applyPayload(JSON.stringify({ available: true, ok: true, detail: true,
+            usage: [{ source: "Claude", status: "available", fetchedAt: fetchedAt,
+                windows: [{ label: "Weekly", usedPct: 40 }] }] }));
+    }
+
+    function test_paseo_usage_refresh_on_open() {
+        const old = "2026-01-01T00:00:00Z";
+        PaseoStatus.viewers = 0;
+        PaseoStatus.enabled = true;
+        PaseoStatus.lastUsageRefresh = 0;
+        PaseoStatus.usageRefreshing = false;        // the stub process never exits
+
+        openPanel(new Date().toISOString());          // fresh cache: no forced read
+        compare(PaseoStatus.lastUsageRefresh, 0);
+        PaseoStatus.viewers = 0;
+
+        PaseoStatus.usage = [];
+        openPanel(old);                               // stale: one forced read
+        const first = PaseoStatus.lastUsageRefresh;
+        verify(first > 0);
+        openPanel(old);                               // second display
+        PaseoStatus.viewers = 0;
+        openPanel(old);                               // reopened inside the cooldown
+        compare(PaseoStatus.lastUsageRefresh, first);
+        PaseoStatus.lastUsageRefresh = 0;
+        verify(!PaseoStatus.refreshUsage());          // one is still in flight
+        PaseoStatus.usageRefreshing = false;
+        PaseoStatus.lastUsageRefresh = first;
+
+        PaseoStatus.applyUsage("");                   // failure keeps the value, marked
+        compare(PaseoStatus.usage[0].windows[0].usedPct, 40);
+        compare(PaseoStatus.usage[0].status, "error");
+        PaseoStatus.applyPayload(JSON.stringify({ available: true, ok: true, detail: true,
+            usage: [], usageError: "timeout" }));
+        compare(PaseoStatus.usage.length, 1);
+        PaseoStatus.applyPayload(JSON.stringify({ available: true, ok: false }));
+        compare(PaseoStatus.usage.length, 1);         // disconnect: kept, not shown
+        verify(!PaseoStatus.detailed);
+
+        PaseoStatus.usageRefreshing = false;
+        PaseoStatus.lastUsageRefresh = 0;             // polls never force a read
+        openPanel(old);
+        compare(PaseoStatus.lastUsageRefresh, 0);
+        PaseoStatus.viewers = 0;
+        verify(!PaseoStatus.refreshUsage());          // closed
+
+        PaseoStatus.locked = true;
+        compare(PaseoStatus.usage.length, 0);
+        openPanel(old);
+        verify(!PaseoStatus.refreshUsage());
+        compare(PaseoStatus.lastUsageRefresh, 0);
+        PaseoStatus.viewers = 0;
+        PaseoStatus.locked = false;
+        PaseoStatus.enabled = false;
+        openPanel(old);
+        compare(PaseoStatus.lastUsageRefresh, 0);
+        PaseoStatus.viewers = 0;
+    }
 
     function init() {
         RemovableMedia.monitoring = false;
@@ -565,7 +719,20 @@ TestCase {
         compare(Niri.lastFocusedEntry, "paseo");
         compare(Niri.lastFocusedApp, "Paseo");
 
+        PaseoStatus.viewers = 1;
+        PaseoStatus.applyPayload(JSON.stringify({
+            available: true, ok: true, detail: true,
+            agents: [{ id: "agent-fixture", name: "Fixture" }]
+        }));
+        compare(PaseoStatus.agents.length, 1);
+        PaseoStatus.locked = true;
+        compare(PaseoStatus.agents.length, 0);
+        compare(PaseoStatus.activityItem, null);
+        verify(!PaseoStatus.openAgent("agent-fixture"));
+        verify(!PaseoStatus.focusApp());
         PaseoStatus.enabled = false;
+        PaseoStatus.viewers = 0;
+        PaseoStatus.locked = false;
         verify(!PaseoStatus.hasBadge);
     }
 
@@ -612,8 +779,9 @@ class TestQmlLaneAndLint(unittest.TestCase):
             for name in ("StorageToast.qml", "HealthSurface.qml", "AgentSurface.qml"):
                 shutil.copy2(SPARROW / name, root / name)
 
-            (root / "PillSurface.qml").write_text("import QtQuick\nItem { property real s: 1; property real mTop: 0; property real mLeft: 0; property real mRight: 0; property real mBottom: 0; width: 392 }\n", encoding="utf-8")
-            shutil.copy2(SPARROW / "GlyphIcon.qml", root / "GlyphIcon.qml")
+            (root / "PillSurface.qml").write_text("import QtQuick\nItem { property real s: 1; property real mTop: 0; property real mLeft: 0; property real mRight: 0; property real mBottom: 0; property bool open: false; width: 392 }\n", encoding="utf-8")
+            for name in ("GlyphIcon.qml", "ActionButton.qml", "ScrollCue.qml"):
+                shutil.copy2(SPARROW / name, root / name)
 
             (sing / "Theme.qml").write_text(STUB_THEME, encoding="utf-8")
             (sing / "Motion.qml").write_text(STUB_MOTION, encoding="utf-8")
@@ -664,8 +832,7 @@ class TestQmlLaneAndLint(unittest.TestCase):
             env["XDG_RUNTIME_DIR"] = str(runtime_dir)
             env["QML2_IMPORT_PATH"] = str(imports_dir)
             cmd = [str(QMLTESTRUNNER), "-import", str(imports_dir), "-input", str(test_file)]
-            if shutil.which("dbus-run-session"):
-                cmd = ["dbus-run-session", "--", *cmd]
+            env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(runtime_dir / "disabled-bus")
             run_proc = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
             self.assertEqual(run_proc.returncode, 0, run_proc.stdout + run_proc.stderr)
             self.assertIn("0 failed", run_proc.stdout + run_proc.stderr)

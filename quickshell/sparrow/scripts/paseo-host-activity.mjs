@@ -82,7 +82,11 @@ function record(detail, serverId, { agent, state }, origin) {
     const provider = typeof agent.provider === "string" ? agent.provider.split("/", 1)[0] : "";
     const runtime = typeof agent.runtimeInfo?.model === "string" ? agent.runtimeInfo.model.trim() : "";
     const configured = !runtime;
-    const value = runtime || (typeof agent.model === "string" ? agent.model.trim() : "");
+    let value = runtime || (typeof agent.model === "string" ? agent.model.trim() : "");
+    // Last resort when no model field exists: the provider's own "provider/model" suffix,
+    // shown as configured. modelDisplay() below only recognizes exact allowlisted ids.
+    if (!value && typeof agent.provider === "string" && agent.provider.includes("/"))
+        value = agent.provider.slice(agent.provider.indexOf("/") + 1).trim();
     const prefix = provider + "/";
     const model = value.startsWith(prefix) ? value.slice(prefix.length) : value;
     const roleValue = agent.labels?.["sparrow.role"];

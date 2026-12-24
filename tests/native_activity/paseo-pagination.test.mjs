@@ -100,3 +100,22 @@ for (const [name, fetch, requests] of [
             assert.equal(calls[host].length, requests * 2);
     });
 }
+
+test("provider suffix is a configured model fallback, not an invented runtime model", async () => {
+    const requested = row("run", "running", {provider: "antigravity/claude-sonnet-5-5", runtimeInfo: {}, model: ""});
+    const explicit = row("wait", "idle", {provider: "antigravity/claude-opus-5-5", runtimeInfo: {model: "gemini-4-carbon"}, pendingPermissions: [{}]});
+    const { api } = fixture(() => page([requested, explicit], false));
+    const { detail } = await counts(api, true);
+    const jobs=[...detail.jobs.values()];
+    assert.equal(jobs.find(x=>x.state==="running").model,"Claude Sonnet 5.5 (set)");
+    assert.equal(jobs.find(x=>x.state==="waiting").model,"Gemini 4 Carbon");
+});
+
+test("unknown provider suffix stays unknown; recognized Opus is labeled as configured", async () => {
+    const entries=[row("run", "running", {provider:"antigravity/claude-opus-5-5",runtimeInfo:{},model:""}),row("wait","idle",{provider:"antigravity/not-a-model",runtimeInfo:{},model:"",pendingPermissions:[{}]})];
+    const {api}=fixture(()=>page(entries,false));
+    const {detail}=await counts(api,true);
+    const jobs=[...detail.jobs.values()];
+    assert.equal(jobs.find(x=>x.state==="running").model,"Claude Opus 5.5 (set)");
+    assert.match(jobs.find(x=>x.state==="waiting").model,/model unknown/i);
+});

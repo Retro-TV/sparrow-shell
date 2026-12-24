@@ -77,11 +77,11 @@ Sparrow does not install or sign into AI or remote-access services automatically
 The optional agent panel brings together:
 
 - Running and waiting activity across your local Paseo daemon and connected remote devices, with explicit partial/offline states.
-- Model, short task role, and Local/Remote origin in a compact, expandable ledger.
-- Clicking an active row opens that same agent conversation in Paseo. Waiting requests are reviewed in Paseo's native permission dialog.
+- Model, short task role and Local/Remote origin for Paseo jobs; verified native jobs show their provider, device and state in the same compact, expandable ledger.
+- Clicking a Paseo row opens the matching conversation or permission review. Native rows are display-only and do not invent a model or chat link.
 - Remaining five-hour and weekly usage, where the provider supplies it, with links to installed provider apps. Meter colors reflect remaining capacity: green at 65% or more, yellow from 35% to under 65%, orange from 15% to under 35%, and red below 15%. A separate small amber dot warns when the current usage pace projects exhaustion before reset. Unknown or expired readings are neutral; recently cached readings are marked stale when applicable.
 
-The panel monitors Paseo-managed jobs, not standalone work chats outside Paseo. See the [AI setup guide](docs/AI-SETUP.md) for private multi-device connections and limitations. No credentials or paid subscriptions are bundled.
+The panel includes verified standalone Claude Code and opt-in Codex/Antigravity CLI activity, deduplicated against Paseo. Native coverage is partial; not every app or cloud task can be detected. See the [native tracking guide](docs/NATIVE-ACTIVITY.md) and [AI setup guide](docs/AI-SETUP.md) for optional provider hooks, private multi-device connections and limitations. No credentials or paid subscriptions are bundled.
 
 ## Shortcuts
 

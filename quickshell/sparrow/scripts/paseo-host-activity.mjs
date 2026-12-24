@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 
 const MAX_HOSTS = 4;
 const PAGE_SIZE = 100;
+const MAX_JOBS = 50;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 const validId = value => typeof value === "string" && ID.test(value) && !/[\r\n]/.test(value);
 const incomplete = () => ({ running: 0, waiting: 0, remoteHosts: 0, partial: true });
@@ -88,8 +89,8 @@ export function activityDetails(detail, remotePartial) {
         compare(x.state, y.state) || compare(x.model, y.model) ||
         compare(x.role, y.role) || compare(a, b));
     return {
-        activityJobs: jobs.slice(0, 12).map(([, job]) => job),
-        activityJobsOmitted: Math.max(0, jobs.length - 12),
+        activityJobs: jobs.slice(0, MAX_JOBS).map(([, job]) => job),
+        activityJobsOmitted: Math.max(0, jobs.length - MAX_JOBS),
         activityDetailsPartial: detail.partial || !detail.localComplete || remotePartial,
     };
 }
@@ -99,6 +100,81 @@ const listOptions = {
     filter: { includeBackground: true },
     page: { limit: PAGE_SIZE },
 };
+
+// Provider session IDs only; used to avoid counting a Paseo job twice.
+export function sessionIds(agent) {
+    const ids = new Set();
+    for (const value of [agent.persistence?.sessionId, agent.runtimeInfo?.sessionId]) {
+        if (typeof value !== "string")
+            continue;
+        let id = value;
+        if (value.startsWith("plugin:")) {
+            try {
+                const wrapped = JSON.parse(value.slice(7));
+                id = wrapped.version === 1 ? wrapped.data?.sessionId : null;
+            } catch {
+                id = null;
+            }
+        }
+        if (validId(id))
+            ids.add(id);
+    }
+    return [...ids];
+}
+
+export async function collectSessions(api, serverId, localOnly = false) {
+    const out = { sessions: [], hosts: [], complete: [] };
+    const directory = await api.hosts.list();
+    if (directory.self.serverId !== serverId)
+        return null;
+
+    async function read(id, client) {
+        const page = await client.agents.list(listOptions);
+        for (const { agent } of page.entries) {
+            if (agent.archivedAt || agent.status === "closed")
+                continue;
+            out.sessions.push({
+                host: id,
+                provider: String(agent.provider).split("/", 1)[0],
+                ids: sessionIds(agent),
+                state: agent.pendingPermissions?.length ? "waiting"
+                    : ["running", "initializing"].includes(agent.status) ? "running" : "idle",
+            });
+        }
+        if (page.pageInfo.hasMore === false)
+            out.complete.push(id);
+    }
+
+    const remotes = new Map();
+    for (const host of localOnly ? [] : directory.hosts) {
+        if (!host.enabled || host.status === "disabled" || !validId(host.serverId) || host.serverId === serverId)
+            continue;
+        const known = remotes.get(host.serverId);
+        remotes.set(host.serverId, {
+            host: host.serverId,
+            label: ["desktop", "laptop", "sparrow"].includes(String(host.label).trim().toLowerCase())
+                ? String(host.label).trim().toLowerCase() : "",
+            online: known?.online === true || host.status === "online",
+        });
+    }
+    out.hosts = [...remotes.values()].slice(0, MAX_HOSTS);
+
+    await Promise.all([
+        read(serverId, api).catch(() => {}),
+        ...out.hosts.filter(h => h.online).map(async ({ host }) => {
+            let route;
+            try {
+                route = await api.hosts.client(host);
+                await read(host, route);
+            } catch {
+                // An unreadable host is simply not listed as complete.
+            } finally {
+                await route?.dispose().catch(() => {});
+            }
+        }),
+    ]);
+    return out;
+}
 
 export async function collect(api, serverId, result, detail = null) {
     const directory = await api.hosts.list();
@@ -246,7 +322,7 @@ export async function inspectTarget(api, ownerServerId, action) {
     }
 }
 
-async function main(cli, result, { socket, serverId, action }, detail) {
+async function main(cli, result, { socket, serverId, action, sessions, localOnly }, detail) {
     // The local owner socket is published by `paseo status --json`.
     // Never use the daemon's public listener, a pairing URL, or credentials.
     if (typeof socket !== "string" || !socket.startsWith("/") || /[?#]/.test(socket) ||
@@ -277,6 +353,10 @@ async function main(cli, result, { socket, serverId, action }, detail) {
         try {
             if (action) {
                 result.action = await inspectTarget(api, serverId, action);
+                return "sdk_ready";
+            }
+            if (sessions === true) {
+                result.listing = await collectSessions(api, serverId, localOnly === true);
                 return "sdk_ready";
             }
             return await collect(api, serverId, result, detail);
@@ -312,6 +392,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (detail)
         Object.assign(result, activityDetails(detail, result.partial));
     // Flush the bounded snapshot before exiting, even if a route hung.
-    const output = input.action ? (result.action ?? { ok: false, error: "unconfirmed" }) : result;
+    const output = input.action ? (result.action ?? { ok: false, error: "unconfirmed" })
+        : input.sessions === true ? (result.listing ?? null) : result;
     process.stdout.write(JSON.stringify(output) + "\n", () => process.exit(0));
 }

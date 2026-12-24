@@ -38,6 +38,7 @@ Tracked configuration and scripts integrate the remaining desktop services;
 | Runtime state and ownership | `quickshell/sparrow/Singletons/Flags.qml` and [`PORTABILITY-ARCHITECTURE.md#current-runtime-and-ownership`](PORTABILITY-ARCHITECTURE.md#current-runtime-and-ownership) for state/cache ownership. |
 | Wallpaper library, applying wallpapers, and output mapping | `Wallpaper.qml`, `Singletons/Walls.qml`, `scripts/wallpaper.sh`, `scripts/wallpaper-thumbs.sh` |
 | Wallhaven search and API key | `Wallpaper.qml` owns search UI/results; `scripts/wallpaper-search.sh` calls providers and downloads; `scripts/wallhaven-key.py` stores/reads the optional key; `ApiKeys.qml` manages API-key settings; related checks are in `installer/test_wallpaper_search_api.py` and `installer/test_wallhaven_key.py`. |
+| Agent activity (Paseo and native jobs) | `scripts/paseo-status.py`, `scripts/paseo-host-activity.mjs`, `scripts/native-activity.py`, [`NATIVE-ACTIVITY.md`](NATIVE-ACTIVITY.md), `tests/native_activity/` |
 | Palette generation | `scripts/wallcolors.py`, `WALLPAPER-PALETTE.md`, and the wallpaper/Niri transaction helpers. |
 | Niri configuration and transactions | `niri/config.kdl`, `niri/sparrow/`, and `quickshell/sparrow/NIRI-CONFIG-TRANSACTIONS.md` plus `scripts/niri-config-transaction.py`. |
 | Packages and deployment | `installer/package-sets.json`, `installer/sparrow_installer.py`, `install.sh`, `docs/DEPENDENCIES.md`, `docs/INSTALL-INVENTORY.md` |

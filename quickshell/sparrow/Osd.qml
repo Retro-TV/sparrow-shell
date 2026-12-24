@@ -171,16 +171,13 @@ Item {
         objects: [root.sink, root.micSource].filter(Boolean)
     }
 
-    Connections {
-        target: root.sink && root.sink.audio ? root.sink.audio : null
-        function onVolumesChanged() { root.flash("volume"); }
-        function onMutedChanged() { root.flash("volume"); }
+    AudioOsdGate {
+        node: root.sink
+        onChanged: root.flash("volume")
     }
-
-    Connections {
-        target: root.micSource && root.micSource.audio ? root.micSource.audio : null
-        function onVolumesChanged() { root.flash("microphone"); }
-        function onMutedChanged() { root.flash("microphone"); }
+    AudioOsdGate {
+        node: root.micSource
+        onChanged: root.flash("microphone")
     }
 
     Connections {

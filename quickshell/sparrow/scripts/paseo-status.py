@@ -6,6 +6,7 @@ Contract:
   daemon's authenticated host routes. The desktop AppImage shim is never run.
 - `snapshot` is read-only. Detail adds safe job rows and exact targets.
   Counts mode never emits names or IDs.
+  `--native` adds `activity`: Paseo plus unmatched native jobs, counts only.
 - `open` hands a revalidated agent to Paseo Desktop. `review` fetches one
   pending request on demand. `respond` rejects unsupported direct decisions.
 - `usage` forces one `usage ls --refresh`; only the panel opening asks for it.
@@ -15,6 +16,7 @@ Contract:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -31,7 +33,7 @@ MAX_PERMISSIONS = 10
 MAX_REPORTS = 6
 MAX_WINDOWS = 8
 MAX_SDK_AGENTS_PER_HOST = 100
-MAX_ACTIVITY_JOBS = 12
+MAX_ACTIVITY_JOBS = 50
 ACTIVITY_ROLES = {"", "build", "review", "design", "test", "research", "plan", "debug"}
 ACTIVITY_MODEL = re.compile(r"[A-Za-z0-9?][A-Za-z0-9. ?-]{0,23}(?: \(set\))?")
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
@@ -308,11 +310,94 @@ def remote_activity(cli: str, status: Any, *, diagnostic: bool = False,
     return fallback
 
 
-def snapshot(timeout_seconds: float = 5.0, detail: bool = False) -> Dict[str, Any]:
+def load_native() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "sparrow_native_activity", Path(__file__).with_name("native-activity.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def paseo_sessions(cli: str, status: Any, local_only: bool = False) -> Optional[Dict[str, Any]]:
+    """Provider session identities of Paseo jobs; never part of any output."""
+    node = shutil.which("node")
+    if not node or not isinstance(status, dict):
+        return None
+    socket, server = status.get("ownerEndpoint"), status.get("serverId")
+    if (status.get("connectedDaemon") != "reachable" or not isinstance(socket, str)
+            or not socket.startswith("/") or not valid_id(server)):
+        return None
+    result = run_sdk(node, cli, {"socket": socket, "serverId": server, "sessions": True,
+                                 "localOnly": local_only})
+    if not isinstance(result, dict) or any(
+            not isinstance(result.get(k), list) for k in ("sessions", "hosts", "complete")):
+        return None
+    return result
+
+
+def native_block(paseo: Dict[str, Any], status: Any, sessions: Any, observed: Any,
+                 peer: Any = None) -> Dict[str, Any]:
+    native = load_native()
+    server = status.get("serverId") if isinstance(status, dict) else ""
+    records, sources = observed
+    activity = native.summarize(host=server or "", label=native.local_label(), paseo=paseo,
+                                native=records, sources=sources, sessions=sessions)
+    if peer:
+        config, reply = peer
+        native.merge_peer(activity, config["label"], reply.result())
+    return activity
+
+
+def start_peer(pool: ThreadPoolExecutor) -> Any:
+    native = load_native()
+    config = native.peer_config()
+    return (config, pool.submit(native.fetch_peer, config)) if config else None
+
+
+def native_local(timeout_seconds: float = 2.0) -> Dict[str, Any]:
+    """This device's native-only jobs, for a peer. Never contacts another host."""
+    native = load_native()
+    unknown = {"version": 1, "ok": False}
+    cli = find_cli()
+    status, listing, paseo = None, None, {"absent": True}
+    if cli:
+        try:
+            status = run_cli(cli, ["status"], max(1.0, min(5.0, timeout_seconds)))
+        except PaseoError:
+            return unknown
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(native.read_native)
+            listing = paseo_sessions(cli, status, local_only=True)
+            observed = pending.result()
+        if not listing or status.get("serverId") not in listing["complete"]:
+            return unknown
+        paseo = {"running": 0, "waiting": 0}
+    elif (Path.home() / ".paseo").exists():
+        return unknown
+    else:
+        observed = native.read_native()
+    activity = native_block(paseo, status, listing, observed)
+    label = activity["devices"][0]["label"]
+    return {"version": 1, "ok": True, "deviceLabel": label,
+            **{k: activity[k] for k in ("nativeRunning", "nativeWaiting", "nativeWithheld", "nativeJobsOmitted")},
+            "nativeJobs": [{"provider": j["provider"], "state": j["state"]} for j in activity["nativeJobs"]],
+            "coverage": [{k: c[k] for k in ("provider", "native", "reason")}
+                         for c in activity["coverage"] if c["device"] == label]}
+
+
+def snapshot(timeout_seconds: float = 5.0, detail: bool = False,
+             native: bool = False) -> Dict[str, Any]:
     timeout = max(1.0, min(15.0, float(timeout_seconds)))
     cli = find_cli()
     if not cli:
-        return empty_snapshot(False, "cli_absent")
+        result = empty_snapshot(False, "cli_absent")
+        if native:
+            # A Paseo state directory without its CLI leaves identity unverifiable.
+            paseo = {"ok": False} if (Path.home() / ".paseo").exists() else {"absent": True}
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                peer = start_peer(pool)
+                result["activity"] = native_block(paseo, None, None, load_native().read_native(), peer)
+        return result
 
     commands = {"agents": ["ls", "--global", "--background"], "permits": ["permit", "ls"],
                 "hosts": ["host", "ls"], "status": ["status"]}
@@ -325,8 +410,19 @@ def snapshot(timeout_seconds: float = 5.0, detail: bool = False) -> Dict[str, An
         except PaseoError as error:
             return error
 
+    side = ThreadPoolExecutor(max_workers=3)
+    peer = start_peer(side) if native else None
+    observed = side.submit(load_native().read_native) if native else None
     with ThreadPoolExecutor(max_workers=len(commands)) as pool:
         results = dict(zip(commands, pool.map(attempt, commands.values())))
+    listing = side.submit(paseo_sessions, cli, results["status"]) if native else None
+    side.shutdown(wait=False)
+
+    def with_native(result: Dict[str, Any], paseo: Dict[str, Any]) -> Dict[str, Any]:
+        if native:
+            result["activity"] = native_block(paseo, results["status"], listing.result(),
+                                              observed.result(), peer)
+        return result
 
     def part(key: str, shape) -> tuple:
         value = results[key]
@@ -339,7 +435,7 @@ def snapshot(timeout_seconds: float = 5.0, detail: bool = False) -> Dict[str, An
 
     agents, error = part("agents", active_agents)
     if agents is None:
-        return empty_snapshot(True, error)
+        return with_native(empty_snapshot(True, error), {"ok": False})
 
     agent_ids = {a["id"] for a in agents if isinstance(a.get("id"), str)}
     permissions, permits_error = part("permits", lambda v: shape_permissions(v, agent_ids))
@@ -369,8 +465,11 @@ def snapshot(timeout_seconds: float = 5.0, detail: bool = False) -> Dict[str, An
               "localRunning": counts["running"], "remoteRunning": remote["running"],
               "remoteHosts": remote["remoteHosts"], "remotePartial": remote["partial"],
               "partial": remote["partial"] or bool(permits_error)}
+    totals = {"running": result["running"], "waiting": result["waiting"],
+              "localRunning": counts["running"], "localWaiting": counts["waiting"],
+              "partial": result["partial"]}
     if not detail:
-        return result
+        return with_native(result, totals)
 
     represented = len(metadata["activityJobs"]) + metadata["activityJobsOmitted"]
     metadata["activityDetailsPartial"] |= result["partial"] or represented != result["running"] + result["waiting"]
@@ -387,7 +486,7 @@ def snapshot(timeout_seconds: float = 5.0, detail: bool = False) -> Dict[str, An
         usage=usage or [],
         usageError=usage_error,
     )
-    return result
+    return with_native(result, totals)
 
 
 def refresh_usage(timeout_seconds: float = 30.0) -> Dict[str, Any]:
@@ -471,13 +570,14 @@ def target_action(operation: str, agent: str, timeout_seconds: float, *,
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Local Paseo adapter")
-    parser.add_argument("command", nargs="?", default="snapshot", choices=("snapshot", "open", "review", "respond", "usage", "probe-hosts"))
+    parser.add_argument("command", nargs="?", default="snapshot", choices=("snapshot", "open", "review", "respond", "usage", "probe-hosts", "native-local"))
     parser.add_argument("--agent", default="")
     parser.add_argument("--server", default="")
     parser.add_argument("--request", default="")
     parser.add_argument("--fingerprint", default="")
     parser.add_argument("--decision", choices=("accept", "deny"), default="")
     parser.add_argument("--detail", action="store_true")
+    parser.add_argument("--native", action="store_true", help="add the optional `activity` block")
     parser.add_argument("--timeout", type=float, default=5.0, help="per-command timeout in seconds")
     args = parser.parse_args(argv)
     if args.command in ("open", "review", "respond"):
@@ -485,6 +585,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                request=args.request, fingerprint=args.fingerprint, decision=args.decision)
     elif args.command == "usage":
         result = refresh_usage(args.timeout)
+    elif args.command == "native-local":
+        result = native_local(min(args.timeout, 2.0))
     elif args.command == "probe-hosts":
         cli = find_cli()
         try:
@@ -493,7 +595,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             status = None
         result = remote_activity(cli, status, diagnostic=True) if cli else {"diagnostic": "cli_absent"}
     else:
-        result = snapshot(args.timeout, args.detail)
+        result = snapshot(args.timeout, args.detail, args.native)
     sys.stdout.write(json.dumps(result) + "\n")
     return 0
 

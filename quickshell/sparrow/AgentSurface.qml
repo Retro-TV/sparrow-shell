@@ -60,10 +60,11 @@ PillSurface {
     readonly property bool live: PaseoStatus.ok && !PaseoStatus.locked
     readonly property string headline: PaseoStatus.locked ? "Locked"
         : (!live ? (PaseoStatus.polled ? "No signal" : "Checking…")
-            : (PaseoStatus.partial && PaseoStatus.running === 0 ? "Running unknown"
-                : PaseoStatus.running + (PaseoStatus.partial ? "+? running" : " running")))
-    readonly property string waitingText: live && PaseoStatus.waiting > 0
-        ? String(PaseoStatus.waiting) : ""
+            : (PaseoStatus.partial && root.runningTotal === 0 ? "Running unknown"
+                : root.runningTotal + (PaseoStatus.partial ? "+? running" : " running")))
+    readonly property int runningTotal: PaseoStatus.running + PaseoStatus.nativeRunning
+    readonly property int waitingTotal: PaseoStatus.waiting + PaseoStatus.nativeWaiting
+    readonly property string waitingText: live && waitingTotal > 0 ? String(waitingTotal) : ""
     readonly property string unknownText: live && PaseoStatus.unknown > 0
         ? PaseoStatus.unknown + "?" : ""
     readonly property string scopeText: PaseoStatus.locked ? ""
@@ -71,13 +72,15 @@ PillSurface {
             : PaseoStatus.localRunning + " local · "
                 + (PaseoStatus.remotePartial
                     ? (PaseoStatus.remoteRunning > 0 ? PaseoStatus.remoteRunning + "+? remote" : "Remote incomplete")
-                    : (PaseoStatus.remoteHosts > 0 ? PaseoStatus.remoteRunning + " remote" : "Remote not connected")))
+                    : (PaseoStatus.remoteHosts > 0 ? PaseoStatus.remoteRunning + " remote" : "Remote not connected"))
+                + (PaseoStatus.nativeRunning + PaseoStatus.nativeWaiting > 0
+                    ? " · " + (PaseoStatus.nativeRunning + PaseoStatus.nativeWaiting) + " native" : ""))
 
     /** Activity ledger: one row per job, three until expanded, scrolling past six. */
     readonly property bool busy: ready && !PaseoStatus.locked
-        && PaseoStatus.running + PaseoStatus.waiting > 0
-    readonly property var jobs: busy ? PaseoStatus.activityJobs : []
-    readonly property bool ledgerShown: busy && (jobs.length > 0 || PaseoStatus.running > 0)
+        && runningTotal + waitingTotal > 0
+    readonly property var jobs: busy ? PaseoStatus.activityJobs.concat(PaseoStatus.nativeJobs) : []
+    readonly property bool ledgerShown: busy && (jobs.length > 0 || runningTotal > 0)
     readonly property real jobHeight: Math.round(20 * root.s)
     property bool expanded: false
     readonly property bool expandable: jobs.length > 3
@@ -89,9 +92,10 @@ PillSurface {
             return "";
         if (PaseoStatus.openError !== "")
             return PaseoStatus.openError;
-        if (PaseoStatus.activityJobsOmitted > 0)
-            return PaseoStatus.activityJobsOmitted + (PaseoStatus.activityDetailsPartial ? "+" : "")
-                + " not listed · see Paseo";
+        const omitted = PaseoStatus.activityJobsOmitted + PaseoStatus.nativeJobsOmitted;
+        if (omitted > 0)
+            return omitted + (PaseoStatus.activityDetailsPartial ? "+" : "") + " not listed"
+                + (PaseoStatus.nativeJobsOmitted > 0 ? "" : " · see Paseo");
         return PaseoStatus.activityDetailsPartial ? "List may be incomplete" : "";
     }
 
@@ -107,7 +111,7 @@ PillSurface {
     readonly property bool mayDeny: direct && reviewData.canDeny === true
     /** The backend may send a code; only a written sentence is shown as it is. */
     readonly property string reviewReason: /^[a-z_]*$/.test(reviewData.reason || "") ? "" : reviewData.reason
-    readonly property var waitingJobs: jobs.filter(j => j.state === "waiting")
+    readonly property var waitingJobs: jobs.filter(j => j.state === "waiting" && j.agentId !== "")
     readonly property int reviewIndex: reviewing ? waitingJobs.findIndex(
         j => j.serverId === review.serverId && j.agentId === review.agentId) : -1
     readonly property bool moreHere: !!reviewData.nextRequestId
@@ -331,7 +335,7 @@ PillSurface {
                 width: 14 * root.s
                 height: width
                 name: "activity"
-                color: root.live && PaseoStatus.running > 0 ? Theme.accentFill : Theme.iconDim
+                color: root.live && root.runningTotal > 0 ? Theme.accentFill : Theme.iconDim
                 stroke: 1.8
             }
 
@@ -477,7 +481,7 @@ PillSurface {
                                 activeFocusOnTab: usable
                                 Accessible.role: usable ? Accessible.Button : Accessible.StaticText
                                 Accessible.name: (waits ? "Review " : usable ? "Open chat " : "")
-                                    + modelData.model + " " + modelData.role + " " + modelData.origin
+                                    + modelData.model + " " + modelData.role + " " + (modelData.device || modelData.origin)
                                 Accessible.onPressAction: activate()
 
                                 function activate() {
@@ -550,7 +554,7 @@ PillSurface {
                                     anchors.rightMargin: list.interactive ? 8 * root.s : 0
                                     anchors.baseline: model.baseline
                                     text: (job.waits ? "Waiting · " : "")
-                                        + (job.modelData.origin === "remote" ? "Remote" : "Local")
+                                        + (job.modelData.device || (job.modelData.origin === "remote" ? "Remote" : "Local"))
                                         + (job.marked ? (job.waits ? "  ›" : "  ↗") : "")
                                     color: job.waits ? Theme.accentText : Theme.mutedText
                                     font.pixelSize: Theme.px(9, root.s, 8.5)

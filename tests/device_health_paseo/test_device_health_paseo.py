@@ -706,8 +706,8 @@ assert.ok(!/secret|count/.test(JSON.stringify(mixed)));
 for (const n of [8, 13]) {
     const rows = Array.from({length: n}, (_, i) => row("job-" + i, "gpt-5.5", "build"));
     const actual = await read([], rows);
-    assert.equal(actual.activityJobs.length, Math.min(n, 12));
-    assert.equal(actual.activityJobsOmitted, Math.max(0, n - 12));
+    assert.equal(actual.activityJobs.length, Math.min(n, 50));
+    assert.equal(actual.activityJobsOmitted, Math.max(0, n - 50));
     assert.equal(actual.activityDetailsPartial, false);
     assert.deepEqual(actual, await read([], [...rows].reverse()));
 }
@@ -1128,6 +1128,14 @@ TestCase {
         PaseoStatus.applyPayload(JSON.stringify({available:true,ok:true,detail:true,running:1,
             usage:[],usageError:"timeout"}), revision); // status poll started before fresh usage
         compare(PaseoStatus.running, 1);
+        compare(PaseoStatus.nativeRunning, 0); // a payload without `activity` adds nothing
+        PaseoStatus.applyPayload(JSON.stringify({available:true,ok:true,running:1,
+            activity:{nativeRunning:2,nativeWaiting:1}}));
+        compare(PaseoStatus.running, 1);
+        compare(PaseoStatus.activeCount, 4);
+        PaseoStatus.applyPayload(JSON.stringify({available:true,ok:false,
+            activity:{nativeRunning:2,nativeWaiting:1}}));
+        compare(PaseoStatus.activeCount, 0);
         compare(PaseoStatus.usage[0].status, "available");
         compare(PaseoStatus.usage[0].windows[0].usedPct, 45);
         PaseoStatus.applyPayload(JSON.stringify({available:true,ok:true,detail:true,usage:[{

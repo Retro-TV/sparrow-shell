@@ -493,6 +493,26 @@ ShellRoot {
             check(find(panel, "job11") && text("note") === "5+ not listed · see Paseo", "omitted: " + text("note"));
             shot("17-omitted");
         },
+        () => state(20, 0, 0, many(20), 0, false, { activity: { nativeRunning: 1, nativeWaiting: 1, partial: true,
+            nativeJobs: [{ deviceLabel: "Desktop", provider: "claude", state: "waiting" },
+                         { deviceLabel: "Desktop", provider: "codex", state: "running" },
+                         { deviceLabel: "Desktop", provider: "intruder", state: "running" }] } }),
+        () => {
+            check(PaseoStatus.activityJobs.length === 20 && PaseoStatus.nativeJobs.length === 2, "20 + 2 listed");
+            check(text("note") === "List may be incomplete", "native coverage remains explicit: " + text("note"));
+            if (!panel.expanded) click("more");
+        },
+        () => {
+            const paseoRow = find(panel, "job19"), waits = find(panel, "job20"), runs = find(panel, "job21");
+            check(paseoRow && waits && runs && !find(panel, "job22"), "all 22 rows exist");
+            check(paseoRow.usable, "Paseo rows stay clickable");
+            check(!waits.usable && !runs.usable && !waits.activeFocusOnTab, "native rows are inert");
+            check(job(20) === "Claude Code (native) Waiting · Desktop", "native row: " + job(20));
+            check(panel.waitingJobs.length === 0, "no review target for a native row");
+            waits.activate();
+            check(PaseoStatus.review === null && !PaseoStatus.opening, "native activate does nothing");
+            click("more");
+        },
         () => state(3, 1, 0, [j(longModel, "infrastructure-reviewer", "remote", "waiting"),
             j("unknown", "documentation-writer"), j("Opus 4.6", "", "remote")], 0, true),
         () => {
@@ -510,6 +530,16 @@ ShellRoot {
             check(ledger() === "hidden" && !panel.expanded && PaseoStatus.activityJobs.length === 0, "zero clears");
             sized([152, 191], "idle again");
         },
+        () => state(0, 0, 0, [], 0, false, { activity: { nativeWithheld: 1, partial: true } }),
+        () => {
+            check(panel.headline === "Running unknown" && PaseoStatus.badgeLabel === "?", "withheld native zero must not look exact");
+        },
+        () => state(1, 0, 0, many(1), 0, false, { activity: { nativeWithheld: 1, partial: true } }),
+        () => {
+            check(panel.headline === "1+? running" && PaseoStatus.badgeLabel === "1+?", "withheld native lower bound must not look exact");
+        },
+        () => state(0, 0, 0, []),
+        () => check(PaseoStatus.badgeLabel === "0", "partial clears when withheld jobs clear"),
         () => { state(5, 0, 0, many(5)); panel.expanded = true; },
         () => state(5, 0, 0, many(5), 0, false, { ok: false }),
         () => {

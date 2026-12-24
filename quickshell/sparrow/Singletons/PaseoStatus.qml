@@ -46,6 +46,13 @@ Singleton {
     property bool ok: false
     property int running: 0
     property int waiting: 0
+    /** Jobs observed outside Paseo, already deduplicated by the helper. */
+    property int nativeRunning: 0
+    property int nativeWaiting: 0
+    /** Display-only rows for native jobs; detail polls only, never openable. */
+    property var nativeJobs: []
+    property int nativeJobsOmitted: 0
+    readonly property var nativeNames: ({ claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" })
     property int idle: 0
     property int failed: 0
     property int unknown: 0
@@ -88,7 +95,7 @@ Singleton {
     property int detailGeneration: 0
     property int pollGeneration: 0
 
-    readonly property int activeCount: running + waiting
+    readonly property int activeCount: running + waiting + nativeRunning + nativeWaiting
     readonly property bool hasBadge: enabled && !locked && available && ok && activeCount > 0
 
     /** False until the first answer, so "not asked yet" differs from "failed". */
@@ -96,7 +103,8 @@ Singleton {
     readonly property bool known: enabled && available && ok
     readonly property string summary: !known
         ? (polled ? "Paseo status unavailable" : "Checking Paseo…")
-        : waiting + " waiting · " + running + " running · " + idle + " local idle · " + scopeLabel
+        : (waiting + nativeWaiting) + " waiting · " + (running + nativeRunning) + " running · "
+            + idle + " local idle · " + scopeLabel
     readonly property string badgeLabel: !enabled ? ""
         : (known ? (partial ? (activeCount > 0 ? activeCount + "+?" : "?") : String(activeCount)) : (polled ? "?" : "…"))
 
@@ -105,9 +113,9 @@ Singleton {
         id: "paseo-status",
         glyph: "activity",
         label: badgeLabel,
-        tone: known && waiting > 0 ? "accent" : (known && running > 0 ? "active" : "muted"),
+        tone: known && waiting + nativeWaiting > 0 ? "accent" : (known && running + nativeRunning > 0 ? "active" : "muted"),
         dim: !known || activeCount === 0,
-        priority: hasBadge && waiting > 0 ? 50 : 25,
+        priority: hasBadge && waiting + nativeWaiting > 0 ? 50 : 25,
         action: "paseo.open",
         title: summary,
         hint: "Open agent panel",
@@ -124,6 +132,8 @@ Singleton {
         activityJobs = [];
         activityJobsOmitted = 0;
         activityDetailsPartial = false;
+        nativeJobs = [];
+        nativeJobsOmitted = 0;
         permissions = [];
         morePermissions = 0;
         usageError = "";
@@ -137,6 +147,8 @@ Singleton {
         ok = false;
         running = 0;
         waiting = 0;
+        nativeRunning = 0;
+        nativeWaiting = 0;
         idle = 0;
         failed = 0;
         unknown = 0;
@@ -198,7 +210,7 @@ Singleton {
             return;
         }
         const clamped = Math.max(1, Math.min(15, Math.round(timeoutSeconds)));
-        const command = ["python3", helperPath, "snapshot", "--timeout", String(clamped)];
+        const command = ["python3", helperPath, "snapshot", "--native", "--timeout", String(clamped)];
         if (wantsDetail)
             command.push("--detail");
         pollGeneration = detailGeneration;
@@ -431,6 +443,8 @@ Singleton {
         ok = !!data.ok;
         running = count(data.running);
         waiting = count(data.waiting);
+        nativeRunning = ok ? count(data.activity?.nativeRunning) : 0;
+        nativeWaiting = ok ? count(data.activity?.nativeWaiting) : 0;
         idle = count(data.idle);
         failed = count(data.failed);
         unknown = count(data.unknown);
@@ -438,7 +452,9 @@ Singleton {
         remoteRunning = count(data.remoteRunning);
         remotePartial = !!data.remotePartial;
         remoteHosts = count(data.remoteHosts);
-        partial = !!data.partial;
+        // A known active native job can be withheld when its Paseo identity
+        // cannot be checked. Never display that lower bound as an exact count.
+        partial = !!data.partial || count(data.activity?.nativeWithheld) > 0;
         error = data.error ? String(data.error) : "";
         permitsError = data.permitsError ? String(data.permitsError) : "";
         if (ok)
@@ -452,15 +468,26 @@ Singleton {
             moreAgents = count(data.moreAgents);
             const jobs = running + waiting > 0 && Array.isArray(data.activityJobs)
                 ? data.activityJobs.filter(j => j && (j.state === "running" || j.state === "waiting")) : [];
-            const listed = jobs.slice(0, 12).map(j => ({ model: String(j.model || "unknown"),
+            const listed = jobs.slice(0, 50).map(j => ({ model: String(j.model || "unknown"),
                 role: String(j.role || ""), origin: j.origin === "remote" ? "remote" : "local", state: j.state,
                 serverId: String(j.target?.serverId || ""), agentId: String(j.target?.agentId || "") }));
             // Unchanged rows keep their delegates, so focus and hover survive a poll.
             if (JSON.stringify(listed) !== JSON.stringify(activityJobs))
                 activityJobs = listed;
             activityJobsOmitted = running + waiting > 0
-                ? count(data.activityJobsOmitted) + Math.max(0, jobs.length - 12) : 0;
-            activityDetailsPartial = !!data.activityDetailsPartial;
+                ? count(data.activityJobsOmitted) + Math.max(0, jobs.length - 50) : 0;
+            const native = (Array.isArray(data.activity?.nativeJobs) ? data.activity.nativeJobs : [])
+                .filter(j => j && nativeNames.hasOwnProperty(j.provider)
+                    && (j.state === "running" || j.state === "waiting"));
+            const rows = native.slice(0, 50).map(j => ({ model: nativeNames[j.provider] + " (native)",
+                role: "", origin: "local", state: j.state, serverId: "", agentId: "",
+                device: ["Desktop", "Laptop"].indexOf(j.deviceLabel) >= 0 ? j.deviceLabel : "Local" }));
+            if (JSON.stringify(rows) !== JSON.stringify(nativeJobs))
+                nativeJobs = rows;
+            nativeJobsOmitted = count(data.activity?.nativeJobsOmitted) + Math.max(0, native.length - 50);
+            // The ledger's total includes native sources whose coverage may be
+            // incomplete even when Paseo's own detail list is complete.
+            activityDetailsPartial = !!data.activityDetailsPartial || !!data.activity?.partial;
             permissions = data.permissions || [];
             morePermissions = count(data.morePermissions);
             if (usageRevisionAtStart === undefined || usageRevisionAtStart === usageRevision) {

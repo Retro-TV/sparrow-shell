@@ -114,3 +114,7 @@ The readiness check runs each tool's own status command and keeps only
 presence and signed-in/out states. The wizard's page, choices and "already
 shown" marker are in `$XDG_STATE_HOME/sparrow-shell/ai-setup.json`. The Paseo
 Pill badge stays off until you turn it on.
+
+For optional standalone Claude Code and opt-in native Codex/Antigravity CLI
+activity tracking, see [`NATIVE-ACTIVITY.md`](NATIVE-ACTIVITY.md). The installer
+does not register provider hooks or grant trust.

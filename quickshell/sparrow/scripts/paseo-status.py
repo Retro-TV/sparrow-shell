@@ -35,7 +35,7 @@ MAX_WINDOWS = 8
 MAX_SDK_AGENTS_PER_HOST = 100
 MAX_ACTIVITY_JOBS = 50
 ACTIVITY_ROLES = {"", "build", "review", "design", "test", "research", "plan", "debug"}
-ACTIVITY_MODEL = re.compile(r"[A-Za-z0-9?][A-Za-z0-9. ?-]{0,23}(?: \(set\))?")
+ACTIVITY_MODEL = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9. -]{0,23}(?: \(set\))?|(?:Codex|Claude|Gemini) \(model unknown\))")
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
 
 FINGERPRINT = re.compile(r"[0-9a-f]{64}")
@@ -380,7 +380,9 @@ def native_local(timeout_seconds: float = 2.0) -> Dict[str, Any]:
     label = activity["devices"][0]["label"]
     return {"version": 1, "ok": True, "deviceLabel": label,
             **{k: activity[k] for k in ("nativeRunning", "nativeWaiting", "nativeWithheld", "nativeJobsOmitted")},
-            "nativeJobs": [{"provider": j["provider"], "state": j["state"]} for j in activity["nativeJobs"]],
+            "nativeJobs": [{"provider": j["provider"], "state": j["state"],
+                            **{k: j[k] for k in ("modelId", "modelLabel") if k in j}}
+                           for j in activity["nativeJobs"]],
             "coverage": [{k: c[k] for k in ("provider", "native", "reason")}
                          for c in activity["coverage"] if c["device"] == label]}
 

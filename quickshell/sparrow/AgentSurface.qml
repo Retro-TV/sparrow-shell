@@ -83,6 +83,8 @@ PillSurface {
     readonly property bool ledgerShown: busy && (jobs.length > 0 || runningTotal > 0)
     readonly property real jobHeight: Math.round(20 * root.s)
     property bool expanded: false
+    property bool coverageExpanded: false
+    onReadyChanged: if (!ready) coverageExpanded = false
     readonly property bool expandable: jobs.length > 3
     onExpandableChanged: if (!expandable) expanded = false
     readonly property var listed: expanded ? jobs : jobs.slice(0, 3)
@@ -94,9 +96,9 @@ PillSurface {
             return PaseoStatus.openError;
         const omitted = PaseoStatus.activityJobsOmitted + PaseoStatus.nativeJobsOmitted;
         if (omitted > 0)
-            return omitted + (PaseoStatus.activityDetailsPartial ? "+" : "") + " not listed"
+            return omitted + (PaseoStatus.ledgerPartial ? "+" : "") + " not listed"
                 + (PaseoStatus.nativeJobsOmitted > 0 ? "" : " · see Paseo");
-        return PaseoStatus.activityDetailsPartial ? "List may be incomplete" : "";
+        return PaseoStatus.ledgerPartial ? "List may be incomplete" : "";
     }
 
     readonly property var review: busy ? PaseoStatus.review : null
@@ -179,6 +181,7 @@ PillSurface {
         if (open)
             now = Date.now();
         expanded = false;
+        coverageExpanded = false;
         if (!open)
             PaseoStatus.endReview();
         hold(open);
@@ -426,6 +429,81 @@ PillSurface {
             }
         }
 
+        Row {
+            width: parent.width
+            visible: root.ready && !PaseoStatus.locked && !root.reviewing
+                && (PaseoStatus.nativeScopeLimited || PaseoStatus.nativeObservationIssue)
+            spacing: Math.round(6 * root.s)
+
+            ActionButton {
+                id: coverageButton
+                objectName: "coverageButton"
+                s: root.s
+                compact: true
+                variant: "ghost"
+                text: "Tracked activity"
+                Accessible.name: root.coverageExpanded ? "Hide coverage details" : "Show coverage details"
+                Accessible.description: "Only observed native jobs are shown. Some app surfaces are unverified."
+                onClicked: root.coverageExpanded = !root.coverageExpanded
+            }
+
+            Label {
+                objectName: "nativeIssue"
+                anchors.verticalCenter: coverageButton.verticalCenter
+                width: parent.width - coverageButton.width - parent.spacing
+                visible: PaseoStatus.nativeObservationIssue
+                text: "Native source incomplete"
+                color: Theme.danger
+            }
+        }
+
+        Flickable {
+            id: coverageView
+            objectName: "coverageDetails"
+            width: parent.width
+            visible: root.ready && !PaseoStatus.locked && !root.reviewing && root.coverageExpanded
+                && (PaseoStatus.nativeScopeLimited || PaseoStatus.nativeObservationIssue)
+            contentHeight: coverageLines.height
+            height: Math.min(contentHeight, Math.round(110 * root.s))
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            activeFocusOnTab: contentHeight > height
+            Accessible.role: Accessible.List
+            Accessible.name: "Coverage details"
+            Keys.onUpPressed: contentY = Math.max(0, contentY - 18 * root.s)
+            Keys.onDownPressed: contentY = Math.min(Math.max(0, contentHeight - height), contentY + 18 * root.s)
+            onVisibleChanged: if (!visible) contentY = 0
+
+            Column {
+                id: coverageLines
+                width: coverageView.width
+                spacing: Math.round(2 * root.s)
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Only observed jobs are listed. Some app surfaces are unverified."
+                }
+
+                Repeater {
+                    model: PaseoStatus.nativeCoverage
+                    delegate: Label {
+                        required property string modelData
+                        width: parent.width
+                        text: modelData
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+        }
+
+        Label {
+            objectName: "idleListWarning"
+            width: parent.width
+            visible: root.ready && !PaseoStatus.locked && !root.ledgerShown && PaseoStatus.ledgerPartial
+            text: "List may be incomplete"
+        }
+
         Item {
             objectName: "ledger"
             width: parent.width
@@ -577,7 +655,7 @@ PillSurface {
                     height: root.jobHeight
                     verticalAlignment: Text.AlignVCenter
                     visible: root.jobs.length === 0
-                    text: "Model details unavailable"
+                    text: PaseoStatus.ledgerPartial ? "List may be incomplete" : "Job details unavailable"
                 }
 
                 Item {

@@ -7,6 +7,9 @@ import { pathToFileURL } from "node:url";
 
 const MAX_HOSTS = 4;
 const PAGE_SIZE = 100;
+const MAX_PAGES = 4;
+// The Python caller accepts up to this many remote jobs per state.
+const MAX_REMOTE_COUNT = MAX_HOSTS * PAGE_SIZE;
 const MAX_JOBS = 50;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 const validId = value => typeof value === "string" && ID.test(value) && !/[\r\n]/.test(value);
@@ -17,6 +20,14 @@ const GPT_FAMILIES = { luna: "Luna", sol: "Sol", astra: "Astra", terra: "Terra",
     codex: "Codex", "codex-mini": "Codex Mini", mini: "Mini", nano: "Nano" };
 const CLAUDE_FAMILIES = { sonnet: "Sonnet", opus: "Opus", haiku: "Haiku" };
 const GEMINI_FAMILIES = { hydrogen: "Hydrogen", helium: "Helium", neon: "Neon" };
+const PROVIDER_LABELS = new Map([
+    ["codex", "Codex"], ["claude", "Claude"], ["gemini", "Gemini"], ["antigravity", "Gemini"],
+]);
+const ANTIGRAVITY_MODELS = new Map([
+    ["gemini-pro-orchestrator-neon", "Pro Orchestrator Neon"],
+    ["gemini-pro-orchestrator", "Pro Orchestrator"],
+    ["gemini-3.6-flash-medium", "Gemini 3.6 Flash"],
+]);
 
 function modelDisplay(provider, id) {
     // Limit both the provider families and the tokens that can reach the UI.
@@ -35,6 +46,15 @@ function modelDisplay(provider, id) {
         if (legacy)
             return CLAUDE_FAMILIES[legacy[2]] + " " + legacy[1].replace("-", ".");
     } else if (provider === "antigravity" || provider === "gemini") {
+        if (/^gemini-4-carbon(?:-(?:low|medium|high))?$/.test(id))
+            return "Gemini 4 Carbon";
+        if (provider === "antigravity") {
+            if (ANTIGRAVITY_MODELS.has(id))
+                return ANTIGRAVITY_MODELS.get(id);
+            const claude = /^claude-(opus|sonnet)-5-5(?:-(?:low|medium|high))?$/.exec(id);
+            if (claude)
+                return "Claude " + CLAUDE_FAMILIES[claude[1]] + " 5.5";
+        }
         const match = /^gemini-(?:(4)-)?(hydrogen|helium|neon)(?:-(low|medium|high|xhigh))?$/.exec(id);
         if (match)
             return GEMINI_FAMILIES[match[2]];
@@ -46,17 +66,12 @@ function modelDisplay(provider, id) {
     return null;
 }
 
-function summarize(page) {
-    const agents = new Map();
-    for (const { agent } of page.entries) {
-        if (agent.archivedAt || agent.status === "closed")
-            continue;
-        if (agent.pendingPermissions?.length)
-            agents.set(agent.id, { state: "waiting", agent });
-        else if (!agents.has(agent.id) && ["running", "initializing"].includes(agent.status))
-            agents.set(agent.id, { state: "running", agent });
-    }
-    return agents;
+function agentState(agent) {
+    if (agent.archivedAt || agent.status === "closed")
+        return null;
+    if (agent.pendingPermissions?.length)
+        return "waiting";
+    return ["running", "initializing"].includes(agent.status) ? "running" : "idle";
 }
 
 function record(detail, serverId, { agent, state }, origin) {
@@ -64,20 +79,20 @@ function record(detail, serverId, { agent, state }, origin) {
         detail.partial = true;
         return;
     }
-    const provider = agent.provider.split("/", 1)[0];
-    const runtime = agent.runtimeInfo?.model?.trim();
+    const provider = typeof agent.provider === "string" ? agent.provider.split("/", 1)[0] : "";
+    const runtime = typeof agent.runtimeInfo?.model === "string" ? agent.runtimeInfo.model.trim() : "";
     const configured = !runtime;
-    const value = runtime || agent.model?.trim() || "";
+    const value = runtime || (typeof agent.model === "string" ? agent.model.trim() : "");
     const prefix = provider + "/";
     const model = value.startsWith(prefix) ? value.slice(prefix.length) : value;
     const roleValue = agent.labels?.["sparrow.role"];
     const normalized = typeof roleValue === "string" ? roleValue.trim().toLowerCase() : "";
     const role = ROLES.has(normalized) ? normalized : "";
     const display = modelDisplay(provider, model);
-    detail.partial ||= configured || !display;
+    const label = PROVIDER_LABELS.get(provider);
     const key = JSON.stringify([serverId, agent.id]);
     detail.jobs.set(key, {
-        model: display ? display + (configured ? " (set)" : "") : "Model ?",
+        model: display ? display + (configured ? " (set)" : "") : label ? label + " (model unknown)" : "Unknown model",
         role, origin, state, target: { serverId, agentId: agent.id },
     });
 }
@@ -95,11 +110,46 @@ export function activityDetails(detail, remotePartial) {
     };
 }
 
-const listOptions = {
-    scope: "active",
-    filter: { includeBackground: true },
-    page: { limit: PAGE_SIZE },
-};
+async function readAgents(client, visit) {
+    const cursors = new Set();
+    let cursor;
+    try {
+        for (let index = 0; index < MAX_PAGES; index++) {
+            const { entries, pageInfo } = await client.agents.list({
+                scope: "active",
+                filter: { includeBackground: true },
+                page: { limit: PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) },
+            });
+            if (!Array.isArray(entries) || entries.length > PAGE_SIZE)
+                break;
+            for (const { agent } of entries)
+                visit(agent);
+            if (pageInfo?.hasMore === false)
+                return true;
+            // Paseo returns an opaque nextCursor. Pass it unchanged as page.cursor.
+            cursor = pageInfo?.nextCursor;
+            if (pageInfo?.hasMore !== true || typeof cursor !== "string" ||
+                !cursor.trim() || cursors.has(cursor))
+                break;
+            cursors.add(cursor);
+        }
+    } catch {
+        // Retain the rows already observed, with incomplete coverage.
+    }
+    return false;
+}
+
+async function readActivity(client) {
+    const agents = new Map();
+    let readable = false;
+    const complete = await readAgents(client, agent => {
+        readable = true;
+        const state = agentState(agent);
+        if (state === "waiting" || (state === "running" && !agents.has(agent.id)))
+            agents.set(agent.id, { agent, state });
+    });
+    return { agents, complete, readable: readable || complete };
+}
 
 // Provider session IDs only; used to avoid counting a Paseo job twice.
 export function sessionIds(agent) {
@@ -129,19 +179,21 @@ export async function collectSessions(api, serverId, localOnly = false) {
         return null;
 
     async function read(id, client) {
-        const page = await client.agents.list(listOptions);
-        for (const { agent } of page.entries) {
-            if (agent.archivedAt || agent.status === "closed")
-                continue;
-            out.sessions.push({
-                host: id,
-                provider: String(agent.provider).split("/", 1)[0],
-                ids: sessionIds(agent),
-                state: agent.pendingPermissions?.length ? "waiting"
-                    : ["running", "initializing"].includes(agent.status) ? "running" : "idle",
-            });
-        }
-        if (page.pageInfo.hasMore === false)
+        const rows = new Map();
+        const complete = await readAgents(client, agent => {
+            const state = agentState(agent);
+            if (!state)
+                return;
+            const provider = String(agent.provider).split("/", 1)[0];
+            const key = validId(agent.id) ? JSON.stringify([agent.id, provider]) : Symbol();
+            const previous = rows.get(key);
+            const ids = [...new Set([...(previous?.ids ?? []), ...sessionIds(agent)])];
+            const bestState = [previous?.state, state].includes("waiting") ? "waiting"
+                : [previous?.state, state].includes("running") ? "running" : "idle";
+            rows.set(key, { host: id, provider, ids, state: bestState });
+        });
+        out.sessions.push(...rows.values());
+        if (complete)
             out.complete.push(id);
     }
 
@@ -203,8 +255,7 @@ export async function collect(api, serverId, result, detail = null) {
         if (!detail || detail.localJobs.size === 0)
             return;
         try {
-            const page = await api.agents.list(listOptions);
-            const agents = summarize(page);
+            const { agents, complete } = await readActivity(api);
             let matched = 0;
             for (const [id, state] of detail.localJobs) {
                 const entry = agents.get(id);
@@ -213,7 +264,7 @@ export async function collect(api, serverId, result, detail = null) {
                     matched++;
                 }
             }
-            detail.localComplete = matched === detail.localJobs.size && !page.pageInfo.hasMore;
+            detail.localComplete = matched === detail.localJobs.size && complete;
         } catch {
             // The local CLI counts remain available even if metadata is not.
         }
@@ -225,15 +276,18 @@ export async function collect(api, serverId, result, detail = null) {
             let route;
             try {
                 route = await api.hosts.client(id);
-                const page = await route.agents.list(listOptions);
-                const agents = summarize(page);
-                partial ||= page.pageInfo.hasMore !== false;
+                const { agents, complete, readable } = await readActivity(route);
+                partial ||= !complete;
                 for (const entry of agents.values()) {
-                    result[entry.state]++;
+                    if (result[entry.state] < MAX_REMOTE_COUNT)
+                        result[entry.state]++;
+                    else
+                        partial = true;
                     if (detail)
                         record(detail, id, entry, "remote");
                 }
-                result.remoteHosts++;
+                if (readable)
+                    result.remoteHosts++;
             } catch {
                 partial = true;
             } finally {

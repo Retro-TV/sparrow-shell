@@ -53,6 +53,52 @@ Singleton {
     property var nativeJobs: []
     property int nativeJobsOmitted: 0
     readonly property var nativeNames: ({ claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" })
+    // Catalog mirrors native-activity.py; synthetic tests enforce equality.
+    readonly property var nativeModelCatalog: ({
+      "codex": {
+        "gpt-6.3-astra": "GPT-6.3 Astra",
+        "gpt-6.2-astra": "GPT-6.2 Astra",
+        "gpt-6.2-sol": "GPT-6.2 Sol",
+        "gpt-6.1-terra": "GPT-6.1 Terra",
+        "gpt-6.1-sol": "GPT-6.1 Sol",
+        "gpt-6-astra": "GPT-6 Astra",
+        "gpt-6-sol": "GPT-6 Sol",
+        "gpt-6-luna": "GPT-6 Luna",
+        "gpt-5.6-luna": "GPT-5.6 Luna"
+      },
+      "antigravity": {
+        "gemini-4-neon": "Gemini 4 Neon",
+        "gemini-4-neon-low": "Gemini 4 Neon (low)",
+        "gemini-4-neon-medium": "Gemini 4 Neon (medium)",
+        "gemini-4-neon-high": "Gemini 4 Neon (high)",
+        "gemini-4-neon-xhigh": "Gemini 4 Neon (xhigh)",
+        "gemini-4-carbon": "Gemini 4 Carbon",
+        "gemini-4-carbon-low": "Gemini 4 Carbon (low)",
+        "gemini-4-carbon-medium": "Gemini 4 Carbon (medium)",
+        "gemini-4-carbon-high": "Gemini 4 Carbon (high)",
+        "gemini-helium": "Gemini Helium",
+        "gemini-helium-low": "Gemini Helium (low)",
+        "gemini-helium-medium": "Gemini Helium (medium)",
+        "gemini-helium-high": "Gemini Helium (high)",
+        "gemini-helium-xhigh": "Gemini Helium (xhigh)",
+        "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+        "gemini-4-hydrogen-low": "Gemini 4 Hydrogen (low)",
+        "gemini-4-hydrogen-medium": "Gemini 4 Hydrogen (medium)",
+        "gemini-4-hydrogen-high": "Gemini 4 Hydrogen (high)",
+        "gemini-4-hydrogen-xhigh": "Gemini 4 Hydrogen (xhigh)",
+        "gemini-pro-orchestrator-neon": "Gemini Pro Orchestrator Neon",
+        "gemini-pro-orchestrator": "Gemini Pro Orchestrator",
+        "claude-opus-5-5": "Claude Opus 5.5",
+        "claude-opus-5-5-low": "Claude Opus 5.5 (low)",
+        "claude-opus-5-5-medium": "Claude Opus 5.5 (medium)",
+        "claude-opus-5-5-high": "Claude Opus 5.5 (high)",
+        "claude-sonnet-5-5": "Claude Sonnet 5.5",
+        "claude-sonnet-5-5-low": "Claude Sonnet 5.5 (low)",
+        "claude-sonnet-5-5-medium": "Claude Sonnet 5.5 (medium)",
+        "claude-sonnet-5-5-high": "Claude Sonnet 5.5 (high)",
+        "gemini-3.6-flash-medium": "Gemini 3.6 Flash (medium)"
+      }
+    })
     property int idle: 0
     property int failed: 0
     property int unknown: 0
@@ -63,6 +109,10 @@ Singleton {
     property var activityJobs: []
     property int activityJobsOmitted: 0
     property bool activityDetailsPartial: false
+    property bool ledgerPartial: false
+    property bool nativeScopeLimited: false
+    property bool nativeObservationIssue: false
+    property var nativeCoverage: []
     property int remoteHosts: 0
     property bool partial: false
     readonly property string scopeLabel: partial ? "Partial coverage"
@@ -132,6 +182,10 @@ Singleton {
         activityJobs = [];
         activityJobsOmitted = 0;
         activityDetailsPartial = false;
+        ledgerPartial = false;
+        nativeScopeLimited = false;
+        nativeObservationIssue = false;
+        nativeCoverage = [];
         nativeJobs = [];
         nativeJobsOmitted = 0;
         permissions = [];
@@ -479,15 +533,45 @@ Singleton {
             const native = (Array.isArray(data.activity?.nativeJobs) ? data.activity.nativeJobs : [])
                 .filter(j => j && nativeNames.hasOwnProperty(j.provider)
                     && (j.state === "running" || j.state === "waiting"));
-            const rows = native.slice(0, 50).map(j => ({ model: nativeNames[j.provider] + " (native)",
+            // Revalidate the provider-specific ID/label pair, not arbitrary alphanumeric text.
+            const nativeLabel = j => {
+                const catalog = nativeModelCatalog[j.provider];
+                const id = j.modelId;
+                return catalog && typeof id === "string"
+                    && Object.prototype.hasOwnProperty.call(catalog, id)
+                    && catalog[id] === j.modelLabel ? catalog[id] : nativeNames[j.provider];
+            };
+            const rows = native.slice(0, 50).map(j => ({ model: nativeLabel(j) + " (native)",
                 role: "", origin: "local", state: j.state, serverId: "", agentId: "",
                 device: ["Desktop", "Laptop"].indexOf(j.deviceLabel) >= 0 ? j.deviceLabel : "Local" }));
             if (JSON.stringify(rows) !== JSON.stringify(nativeJobs))
                 nativeJobs = rows;
             nativeJobsOmitted = count(data.activity?.nativeJobsOmitted) + Math.max(0, native.length - 50);
-            // The ledger's total includes native sources whose coverage may be
-            // incomplete even when Paseo's own detail list is complete.
-            activityDetailsPartial = !!data.activityDetailsPartial || !!data.activity?.partial;
+            activityDetailsPartial = !!data.activityDetailsPartial || !!data.remotePartial
+                || activityJobs.length + activityJobsOmitted !== running + waiting;
+            ledgerPartial = activityDetailsPartial || !!data.activity?.nativePeerUnavailable
+                || count(data.activity?.nativeWithheld) > 0
+                || nativeJobs.length + nativeJobsOmitted !== nativeRunning + nativeWaiting;
+            nativeScopeLimited = !!data.activity?.partial;
+            const coverageReasons = {
+                surfaces_unverified: "Other surfaces unverified",
+                no_hook_data: "No hook observations",
+                not_installed: "Source not installed",
+                source_unavailable: "Source unavailable",
+                stale_observation: "Observation stale",
+                paseo_identity_unverified: "Paseo identity unverified",
+                no_remote_feed: "No native feed"
+            };
+            const coverage = Array.isArray(data.activity?.coverage) ? data.activity.coverage : [];
+            const coverageRows = coverage.slice(0, 18).filter(c => c
+                && Object.prototype.hasOwnProperty.call(coverageReasons, c.reason)
+                && Object.prototype.hasOwnProperty.call(nativeNames, c.provider));
+            nativeObservationIssue = !!data.activity?.nativePeerUnavailable || coverageRows.some(c =>
+                c.reason === "source_unavailable" || c.reason === "stale_observation");
+            nativeCoverage = coverageRows.map(c => {
+                const device = ["Desktop", "Laptop", "Remote"].includes(c.device) ? c.device : "This device";
+                return device + " · " + nativeNames[c.provider] + ": " + coverageReasons[c.reason];
+            });
             permissions = data.permissions || [];
             morePermissions = count(data.morePermissions);
             if (usageRevisionAtStart === undefined || usageRevisionAtStart === usageRevision) {

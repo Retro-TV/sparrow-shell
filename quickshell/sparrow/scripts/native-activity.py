@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Metadata-only activity of agent jobs that Paseo does not manage.
 
-Only session identity, state and time are read or stored. Names, paths,
+Only session identity, state, time and allowlisted model IDs are stored. Names, paths,
 titles, prompts, tool input and model output are discarded in memory.
 
 `hook --provider codex|antigravity` is the lifecycle-hook entry point (one
@@ -54,6 +54,9 @@ HOOK_EVENTS: Dict[str, Dict[str, Optional[str]]] = {
         "PostToolUse": "active", "Stop": "idle",
     },
 }
+# Root events that begin a new turn; they replace the stored model.
+TURN_STARTS = {"codex": ("UserPromptSubmit",),
+               "antigravity": ("SessionStart", "PreInvocation")}
 
 
 def valid_id(value: Any) -> bool:
@@ -66,10 +69,57 @@ def device_label(value: Any, fallback: str = "Remote") -> str:
     return DEVICE_LABELS.get(key, fallback)
 
 
+# Exact model IDs from the hook payload, mapped to curated display names. Anything
+# else (unknown, malformed, other provider's ID, arbitrary suffix) is no model.
+MODEL_FIELDS = {"codex": "model", "antigravity": "modelName"}
+EFFORTS_ALL = ("low", "medium", "high", "xhigh")
+EFFORTS_NO_XHIGH = ("low", "medium", "high")
+
+
+def _variants(base: str, label: str, efforts: Tuple[str, ...]) -> Dict[str, str]:
+    return {base: label, **{f"{base}-{e}": f"{label} ({e})" for e in efforts}}
+
+
+MODEL_LABELS: Dict[str, Dict[str, str]] = {
+    "codex": {
+        "gpt-6.3-astra": "GPT-6.3 Astra", "gpt-6.2-astra": "GPT-6.2 Astra",
+        "gpt-6.2-sol": "GPT-6.2 Sol", "gpt-6.1-terra": "GPT-6.1 Terra",
+        "gpt-6.1-sol": "GPT-6.1 Sol", "gpt-6-astra": "GPT-6 Astra", "gpt-6-sol": "GPT-6 Sol",
+        "gpt-6-luna": "GPT-6 Luna", "gpt-5.6-luna": "GPT-5.6 Luna",
+    },
+    "antigravity": {
+        **_variants("gemini-4-neon", "Gemini 4 Neon", EFFORTS_ALL),
+        **_variants("gemini-4-carbon", "Gemini 4 Carbon", EFFORTS_NO_XHIGH),
+        **_variants("gemini-helium", "Gemini Helium", EFFORTS_ALL),
+        **_variants("gemini-4-hydrogen", "Gemini 4 Hydrogen", EFFORTS_ALL),
+        "gemini-pro-orchestrator-neon": "Gemini Pro Orchestrator Neon",
+        "gemini-pro-orchestrator": "Gemini Pro Orchestrator",
+        **_variants("claude-opus-5-5", "Claude Opus 5.5", EFFORTS_NO_XHIGH),
+        **_variants("claude-sonnet-5-5", "Claude Sonnet 5.5", EFFORTS_NO_XHIGH),
+        # Documented official example, exact ID only.
+        "gemini-3.6-flash-medium": "Gemini 3.6 Flash (medium)",
+    },
+}
+
+
+def model_of(provider: Any, value: Any) -> Optional[Tuple[str, str]]:
+    """(canonical ID, curated label) for an allowlisted model of this provider, else None."""
+    if not isinstance(provider, str) or not isinstance(value, str):
+        return None
+    label = MODEL_LABELS.get(provider, {}).get(value)
+    return (value, label) if label else None
+
+
+def model_fields(provider: Any, value: Any) -> Dict[str, str]:
+    """Public row fields for a model; empty when the model is absent or unknown."""
+    model = model_of(provider, value)
+    return {"modelId": model[0], "modelLabel": model[1]} if model else {}
+
+
 # ---------------------------------------------------------------- pure reducer
 
 def hook_event(provider: str, payload: Any, now: float) -> Optional[Dict[str, Any]]:
-    """Allowlist one hook payload down to identity, state and time."""
+    """Allowlist one hook payload down to identity, state, time and catalog model."""
     table = HOOK_EVENTS.get(provider)
     if table is None or not isinstance(payload, dict):
         return None
@@ -77,7 +127,11 @@ def hook_event(provider: str, payload: Any, now: float) -> Optional[Dict[str, An
     if not isinstance(name, str) or name not in table:
         return None
     state = table[name]
+    child = False
     if provider == "codex":
+        # Automatic compaction can restart the session hook inside a live turn.
+        if name == "SessionStart" and payload.get("source") == "compact":
+            return None
         session = payload.get("session_id")
     else:
         session = payload.get("conversationId")
@@ -96,10 +150,32 @@ def hook_event(provider: str, payload: Any, now: float) -> Optional[Dict[str, An
         if valid_id(root) and root != session:
             if state == "idle":
                 return None
-            session = root
+            session, child = root, True
     if state is None or not valid_id(session):
         return None
-    return {"provider": provider, "sessionId": session, "state": state, "observedAt": now}
+    event: Dict[str, Any] = {"provider": provider, "sessionId": session, "state": state,
+                             "observedAt": now}
+    # Only the root conversation sets the model. A child never overwrites it, and
+    # a root turn start replaces it even when the new payload names no known model.
+    # Codex's other hook payloads may refer to a subagent while carrying the
+    # parent's session_id. Only UserPromptSubmit identifies the root model;
+    # all other Codex events leave it untouched, except SessionStart clears an
+    # old inactive session model (the next prompt establishes the root choice).
+    if provider == "codex":
+        if name == "UserPromptSubmit" and payload.get("agent_id") is None:
+            model = model_of(provider, payload.get(MODEL_FIELDS[provider]))
+            event["modelId"] = model[0] if model else None
+        elif name == "SessionStart" and payload.get("agent_id") is None:
+            event["modelId"] = None
+    elif not child and (root is None or valid_id(root)):
+        # Root-only AGY metadata: older payloads may omit rootConversationId,
+        # in which case legacy identity still uses its own conversationId.
+        model = model_of(provider, payload.get(MODEL_FIELDS[provider]))
+        if model:
+            event["modelId"] = model[0]
+        elif name in TURN_STARTS[provider]:
+            event["modelId"] = None
+    return event
 
 
 def reduce_event(record: Optional[Dict[str, Any]], event: Dict[str, Any]) -> Dict[str, Any]:
@@ -192,10 +268,10 @@ def summarize(*, host: str, label: str, paseo: Dict[str, Any], native: List[Dict
         reason = {"ok": "surfaces_unverified", "no_observations": "no_hook_data",
                   "absent": "not_installed"}.get(status, "source_unavailable")
         state = "partial" if status == "ok" else "unknown"
-        if status == "ok" and provider in merged["ambiguous"]:
-            reason = "paseo_identity_unverified"
-        elif status == "ok" and provider in stale:
+        if status == "ok" and provider in stale:
             reason = "stale_observation"
+        elif status == "ok" and provider in merged["ambiguous"]:
+            reason = "paseo_identity_unverified"
         coverage.append({"device": label, "provider": provider, "native": state, "reason": reason})
 
     def number(key: str) -> int:
@@ -227,7 +303,8 @@ def summarize(*, host: str, label: str, paseo: Dict[str, Any], native: List[Dict
 
     # Display rows carry no identity, so none of them can be opened.
     jobs = sorted(({"deviceLabel": label, "provider": r["provider"],
-                    "state": "waiting" if r["state"] == "waiting" else "running"}
+                    "state": "waiting" if r["state"] == "waiting" else "running",
+                    **model_fields(r["provider"], r.get("modelId"))}
                    for r in (merged["counted"] if ok else [])),
                   key=lambda j: (j["state"] != "waiting", j["provider"]))
 
@@ -346,7 +423,13 @@ def parse_peer(data: Any, label: str) -> Optional[Dict[str, Any]]:
         if (not isinstance(job, dict) or job.get("provider") not in PROVIDERS
                 or job.get("state") not in ("running", "waiting")):
             return None
-        rows.append({"deviceLabel": label, "provider": job["provider"], "state": job["state"]})
+        row = {"deviceLabel": label, "provider": job["provider"], "state": job["state"]}
+        # A model is kept only as an exact catalog ID with its own curated label;
+        # anything else is dropped and the row falls back to the source name.
+        fields = model_fields(job["provider"], job.get("modelId"))
+        if fields and job.get("modelLabel") == fields["modelLabel"]:
+            row.update(fields)
+        rows.append(row)
     running, waiting = data["nativeRunning"], data["nativeWaiting"]
     if (len(rows) + data["nativeJobsOmitted"] != running + waiting
             or sum(r["state"] == "running" for r in rows) > running
@@ -420,6 +503,8 @@ def merge_peer(activity: Dict[str, Any], label: str, peer: Optional[Dict[str, An
         {"device": label, "provider": p, "native": "unknown", "reason": "source_unavailable"}
         for p in PROVIDERS]
     activity["coverage"] = coverage
+    if not peer:
+        activity["nativePeerUnavailable"] = True
     if peer:
         activity["nativeWithheld"] += peer["nativeWithheld"]
         omitted = activity["nativeJobsOmitted"] + peer["nativeJobsOmitted"]
@@ -525,7 +610,11 @@ def load_record(path: Path) -> Optional[Dict[str, Any]]:
         return None
     # Rebuild the private record too: malformed or legacy extra fields must
     # never be inherited into the next hook write or forwarded to collectors.
-    return {"provider": provider, "sessionId": session, "observedAt": seen, "state": state}
+    record = {"provider": provider, "sessionId": session, "observedAt": seen, "state": state}
+    model = model_of(provider, data.get("modelId"))
+    if model:
+        record["modelId"] = model[0]
+    return record
 
 
 def store_event(directory: Path, event: Dict[str, Any]) -> bool:

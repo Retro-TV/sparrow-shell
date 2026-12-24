@@ -487,6 +487,9 @@ class TestPaseoStatusScript(unittest.TestCase):
                  "target": {"serverId": "self", "agentId": "a-run"}}
         detail = {"activityJobs": [group], "activityJobsOmitted": 0, "activityDetailsPartial": True}
         self.assertEqual(paseo_mod.activity_details(detail), detail)
+        for label in ("Gemini (model unknown)", "Codex (model unknown)", "Unknown model"):
+            group["model"] = label
+            self.assertEqual(paseo_mod.activity_details(detail), detail)
 
     def test_empty_cli_registry_is_local_only_without_sdk(self) -> None:
         self.replies["host ls"] = []
@@ -711,7 +714,7 @@ for (const n of [8, 13]) {
     assert.equal(actual.activityDetailsPartial, false);
     assert.deepEqual(actual, await read([], [...rows].reverse()));
 }
-assert.deepEqual((await read([d], [])).activityJobs, [{...build, model: "Model ?", role: "", target: {serverId: "self", agentId: "unknown"}}]);
+assert.deepEqual((await read([d], [])).activityJobs, [{...build, model: "Codex (model unknown)", role: "", target: {serverId: "self", agentId: "unknown"}}]);
 
 for (const [provider, id, label] of [
     ["codex", "gpt-6-luna", "Luna 6"],
@@ -724,6 +727,10 @@ for (const [provider, id, label] of [
     ["antigravity", "gemini-helium-xhigh", "Helium"],
     ["antigravity", "gemini-4-neon", "Neon"],
     ["gemini", "gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite"],
+    ["antigravity", "gemini-4-carbon", "Gemini 4 Carbon"],
+    ["antigravity", "gemini-4-carbon-high", "Gemini 4 Carbon"],
+    ["antigravity", "gemini-pro-orchestrator-neon", "Pro Orchestrator Neon"],
+    ["antigravity", "claude-opus-5-5", "Claude Opus 5.5"],
 ]) {
     const job = row("probe", id, "DESIGN", provider);
     const projected = await read([job], []);
@@ -735,7 +742,7 @@ const configured = row("configured", null, "design", "claude/claude-sonnet-5-6")
 configured.agent.model = "claude-sonnet-5-6";
 assert.deepEqual(await read([configured], []), {
     activityJobs: [{...build, model: "Sonnet 5.6 (set)", role: "design", target: {serverId: "self", agentId: "configured"}}],
-    activityJobsOmitted: 0, activityDetailsPartial: true,
+    activityJobsOmitted: 0, activityDetailsPartial: false,
 });
 const live = row("live", "claude/claude-sonnet-5-6", "design", "claude");
 live.agent.model = "claude-opus-5-6";
@@ -745,13 +752,18 @@ assert.deepEqual((await read([live, configured], [compound])).activityJobs, [
     {...build, model: "Sonnet 5.6", role: "design", target: {serverId: "self", agentId: "live"}},
     {...build, model: "Sonnet 5.6 (set)", role: "design", target: {serverId: "self", agentId: "configured"}},
 ]);
-for (const [provider, id] of [
-    ["custom", "claude-sonnet-5-6"], ["claude", "claude-sonnet-5-6-secret"],
-    ["codex", "gpt-6-secret"], ["antigravity", "gemini-helium-secret"],
+for (const [provider, id, label] of [
+    ["custom", "claude-sonnet-5-6", "Unknown model"],
+    ["claude", "claude-sonnet-5-6-secret", "Claude (model unknown)"],
+    ["codex", "gpt-6-secret", "Codex (model unknown)"],
+    ["antigravity", "gemini-helium-secret", "Gemini (model unknown)"],
+    ["antigravity", "gemini-4-carbon-xhigh", "Gemini (model unknown)"],
 ]) {
     const job = row("probe", id, "", provider);
     job.agent.model = "claude-sonnet-5-6";
-    assert.deepEqual((await read([job], [])).activityJobs, [{...build, model: "Model ?", role: "", target: {serverId: "self", agentId: "probe"}}]);
+    const projected = await read([job], []);
+    assert.deepEqual(projected.activityJobs, [{...build, model: label, role: "", target: {serverId: "self", agentId: "probe"}}]);
+    assert.equal(projected.activityDetailsPartial, false);
 }
 
 """

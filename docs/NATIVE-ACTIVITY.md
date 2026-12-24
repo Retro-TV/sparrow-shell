@@ -11,10 +11,11 @@ Existing `running`, `waiting`, `localRunning`, `remote*`, `partial` and
 | --- | --- |
 | `activity.running`, `waiting` | Paseo jobs plus unmatched native jobs. `null` when Paseo exists but cannot be read. |
 | `nativeRunning`, `nativeWaiting` | The native share of those totals. |
-| `nativeJobs[]` | One `{deviceLabel, provider, state}` per counted native job; `provider` is `claude`, `codex` or `antigravity`, `state` is `running` or `waiting`. At most 50, with no identity, so rows are not openable. |
+| `nativeJobs[]` | One `{deviceLabel, provider, state}` per counted native job; `provider` is `claude`, `codex` or `antigravity`, `state` is `running` or `waiting`. At most 50, with no identity, so rows are not openable. Codex and Antigravity rows may add `modelId` and `modelLabel` only for exact allowlisted catalog models; otherwise the row keeps the generic source name. |
 | `nativeJobsOmitted` | Counted native jobs beyond that bound. |
 | `nativeWithheld` | Active native jobs not counted because Paseo identity was unverifiable. |
-| `partial` | Always `true` for now: totals are a lower bound. |
+| `nativePeerUnavailable` | Present and true when a configured peer did not return a usable native snapshot. |
+| `partial` | Always `true` for now because native surfaces have limited coverage. The panel’s Tracked activity control opens per-source diagnostics. Missing tracked jobs and stale or unavailable sources have separate warnings. |
 | `paseoPartial` | Paseo's own coverage is incomplete. |
 | `devices[]` | `{label, online, running, waiting, partial}`. `null` counts mean unknown, not zero. |
 | `coverage[]` | `{device, provider, native: "partial"\|"unknown", reason}`. |
@@ -44,13 +45,20 @@ Paseo job of that provider has an ID. Otherwise it is withheld.
 | Claude Desktop Code tab | Can be counted when it exposes a native Claude session to the CLI; not guaranteed for every build. |
 | Codex CLI | Lifecycle verified with opt-in trusted hooks, on two separate machines. |
 | Antigravity CLI | Lifecycle verified with opt-in hooks, including a concurrent native job on a peer and a Paseo job locally. |
-| ChatGPT Desktop local Work/Codex tasks and Antigravity GUI | Hook compatibility not yet live-verified. |
+| ChatGPT Desktop local Work/Codex tasks and Antigravity GUI | Official lifecycle hooks support local Desktop Work and Antigravity App. Real GUI compatibility is not yet live-verified. |
 | Claude Desktop Chat/Cowork, ChatGPT Chat, cloud tasks | Not detectable. |
 | Native jobs on one configured peer | Collected over SSH (below). Other machines report `no_remote_feed`. |
 
 Other limits: a short-lived internal agent that Paseo does not list could be
-counted as native. Native rows have no model name. Native
-collection runs only when Paseo integration is enabled.
+counted as native. Native model names use only allowlisted root-turn hook metadata
+(`model` from Codex user-prompt events, `modelName` from Antigravity root events).
+Unknown IDs, old records and Claude Code sessions keep the generic source name.
+Cloud-orchestrated personal Work cannot use these local hooks. Native collection
+runs only when Paseo integration is enabled.
+See the [Codex hook contract](https://learn.chatgpt.com/docs/hooks) and
+[Antigravity hook contract](https://antigravity.google/docs/hooks/). New model IDs
+remain generic until the exact provider catalog is updated; do not infer them
+from private session data. The QML catalog is verified against the Python catalog.
 
 The shared Paseo `activityJobs` cap is now 50 (previously 12), with
 `activityJobsOmitted` counting the rest. `nativeJobs` has its own cap of 50.
@@ -68,7 +76,8 @@ then runs one fixed `ssh` command (batch mode, strict host keys, no forwarding,
 installed runtime. That mode reads only its own host and never reads the peer
 setting, so two configured machines cannot recurse.
 
-The reply carries counts, provider, state and coverage; no IDs, titles or paths.
+The reply carries counts, provider, state, optional catalog model and coverage;
+no session IDs, titles or paths.
 The peer deduplicates against its own Paseo daemon. Its native jobs are added to
 the totals and to its device row. An unreachable, old or unverifiable peer adds
 nothing: coverage says `source_unavailable` and a zero in its row becomes
@@ -140,7 +149,8 @@ but cannot mark that root idle.
 State is one mode-0600 file per session in `$XDG_RUNTIME_DIR/sparrow-activity/`
 (mode 0700), holding provider, session ID, state and time. Without a known owner
 process, `active` expires to `stale` after 10 minutes and `waiting` after 1 hour.
-A tool call longer than that therefore drops out until its next event.
+A tool call longer than that therefore drops out until its next event. Codex
+automatic compaction preserves the preceding turn state and observation time.
 
 ## External consumers
 

@@ -68,6 +68,23 @@ class Reducer(unittest.TestCase):
             self.assertEqual(self.state_after("codex", "UserPromptSubmit", last), "idle")
         self.assertEqual(self.state_after("codex", "UserPromptSubmit", "SubagentStop"), "active")
 
+    def test_codex_compaction_preserves_turn_and_model_until_stop(self):
+        def event(name, offset, **fields):
+            return native.hook_event("codex", {
+                "hook_event_name": name, "session_id": "s1", **fields,
+            }, NOW + offset)
+
+        started = event("UserPromptSubmit", 0, model="gpt-6-luna")
+        self.assertEqual(started["modelId"], "gpt-6-luna")
+        self.assertIsNone(event("SessionStart", 1, source="compact"))
+        self.assertEqual(native.current_state(started, NOW + 1), "active")
+        waiting = native.reduce_event(started, event("PermissionRequest", 2))
+        self.assertIsNone(event("SessionStart", 3, source="compact"))
+        self.assertEqual(native.current_state(waiting, NOW + 3), "waiting")
+        stopped = native.reduce_event(waiting, event("Stop", 4))
+        self.assertEqual(native.current_state(stopped, NOW + 4), "idle")
+        self.assertEqual(event("SessionStart", 5, source="resume")["state"], "idle")
+
     def test_antigravity_lifecycle(self):
         self.assertEqual(self.state_after("antigravity", "PreInvocation", "Stop", fullyIdle=True), "idle")
         self.assertEqual(self.state_after("antigravity", "PreInvocation", "Stop", fullyIdle=False), "active")
@@ -151,6 +168,13 @@ class Dedupe(unittest.TestCase):
         self.assertEqual((out["nativeRunning"], out["nativeWithheld"]), (1, 1))
         reasons = {c["provider"]: c["reason"] for c in out["coverage"]}
         self.assertEqual(reasons["claude"], "paseo_identity_unverified")
+
+    def test_stale_observation_survives_unverified_identity(self):
+        out = summary([record("stale", "stale", "codex"), record("busy", "active", "codex")],
+                      listing(complete=()))
+        reasons = {c["provider"]: c["reason"] for c in out["coverage"]}
+        self.assertEqual(reasons["codex"], "stale_observation")
+        self.assertEqual(out["nativeWithheld"], 1)
 
     def test_custom_paseo_provider(self):
         self.assertEqual(summary([record("a")], listing(managed("a", "claude-work")))["running"], 0)
@@ -300,6 +324,8 @@ class Peer(unittest.TestCase):
         self.assertEqual(a["nativeRunning"], 1)
         offline, rows = self.merged(None)
         self.assertEqual(offline["nativeRunning"], 0)
+        self.assertTrue(offline["nativePeerUnavailable"])
+        self.assertNotIn("nativePeerUnavailable", a)
         self.assertIsNone(rows[0]["running"])
 
     def test_verified_zero_and_unknown(self):
@@ -402,15 +428,19 @@ class Peer(unittest.TestCase):
                 mock.patch.object(paseo, "load_native") as load_fake, \
                 mock.patch.object(paseo, "paseo_sessions", return_value=listing(managed("a"))) as sessions:
             fake = load_fake.return_value
-            fake.read_native.return_value = ([record("a"), record("b")],
+            fake.read_native.return_value = ([record("a"),
+                                              {**record("b", provider="codex"), "modelId": "gpt-6-luna"}],
                                              {p: "ok" for p in native.PROVIDERS})
             fake.summarize, fake.local_label.return_value = native.summarize, "Laptop"
             out = paseo.native_local()
             peer.assert_not_called()
             fake.peer_config.assert_not_called()
             sessions.assert_called_once_with("/fake", status, local_only=True)
-            self.assertIsNotNone(native.parse_peer(out, "Laptop"))
+            peer_out = native.parse_peer(out, "Laptop")
+            self.assertIsNotNone(peer_out)
             self.assertEqual(out["nativeRunning"], 1)
+            self.assertEqual(out["nativeJobs"][0]["modelId"], "gpt-6-luna")
+            self.assertEqual(peer_out["nativeJobs"][0]["modelLabel"], "GPT-6 Luna")
             sessions.return_value = None
             self.assertEqual(paseo.native_local(), {"version": 1, "ok": False})
 
@@ -469,6 +499,199 @@ console.log(JSON.stringify(await collectSessions(api, "me")));
         self.assertEqual([s["ids"] for s in result["sessions"]], [["u1"], [], ["c1"]])
         self.assertEqual(result["complete"], ["me"])
         self.assertNotIn(SECRET, proc.stdout)
+
+
+class Model(unittest.TestCase):
+    """Synthetic model fields: exact catalog IDs only, root-owned, never leaked."""
+
+    def hook_event(self, provider, payload, now=NOW):
+        return native.hook_event(provider, payload, now)
+
+    def load_dict(self, data):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "record.json"
+            path.write_text(json.dumps(data))
+            path.chmod(0o600)
+            return native.load_record(path)
+
+    def test_known_ids_map_to_curated_labels(self):
+        self.assertEqual(native.model_fields("codex", "gpt-6.3-astra"),
+                         {"modelId": "gpt-6.3-astra", "modelLabel": "GPT-6.3 Astra"})
+        self.assertEqual(native.model_fields("antigravity", "gemini-4-neon-xhigh"),
+                         {"modelId": "gemini-4-neon-xhigh", "modelLabel": "Gemini 4 Neon (xhigh)"})
+        self.assertEqual(native.model_fields("antigravity", "gemini-3.6-flash-medium"),
+                         {"modelId": "gemini-3.6-flash-medium",
+                          "modelLabel": "Gemini 3.6 Flash (medium)"})
+        self.assertEqual(native.model_fields("antigravity", "claude-sonnet-5-5-high")["modelLabel"],
+                         "Claude Sonnet 5.5 (high)")
+
+    def test_effort_suffixes_follow_verified_variants_only(self):
+        self.assertEqual(native.model_fields("antigravity", "gemini-4-carbon-xhigh"), {})
+        self.assertEqual(native.model_fields("antigravity", "claude-opus-5-5-xhigh"), {})
+        self.assertEqual(native.model_fields("antigravity", "gemini-helium-xhigh")["modelId"],
+                         "gemini-helium-xhigh")
+        self.assertEqual(native.model_fields("antigravity", "gemini-pro-orchestrator-xhigh"), {})
+        self.assertEqual(native.model_fields("antigravity", "gemini-pro-orchestrator-neon-low"), {})
+        self.assertEqual(native.model_fields("codex", "gpt-6.3-astra-high"), {})
+
+    def test_unknown_malformed_and_cross_provider_values_fall_back(self):
+        bad = [None, 5, ["gpt-6-sol"], {"id": "gpt-6-sol"}, "", "gpt-7", "gpt-6-sol ",
+               "gemini-4-neon-ultra", "gemini-4-neon/../x", "GPT-6-SOL", "claude-opus-5-5"]
+        for value in bad:
+            self.assertEqual(native.model_fields("codex", value), {}, value)
+        self.assertEqual(native.model_fields("antigravity", "gpt-6-sol"), {})
+        self.assertEqual(native.model_fields("codex", "gemini-helium"), {})
+        self.assertEqual(native.model_fields("claude", "claude-opus-5-5"), {})
+        self.assertEqual(native.model_fields(None, "gpt-6-sol"), {})
+
+    def test_hook_reads_provider_specific_field_only(self):
+        codex = self.hook_event("codex", {"hook_event_name": "UserPromptSubmit", "session_id": "s1",
+                                          "model": "gpt-6-sol", "modelName": "gemini-helium"})
+        self.assertEqual(codex["modelId"], "gpt-6-sol")
+        anti = self.hook_event("antigravity", {"hook_event_name": "PreInvocation",
+                                               "conversationId": "r1", "model": "gpt-6-sol",
+                                               "modelName": "gemini-helium"})
+        self.assertEqual(anti["modelId"], "gemini-helium")
+        mismatch = self.hook_event("codex", {"hook_event_name": "PostToolUse", "session_id": "s1",
+                                             "modelName": "gemini-helium"})
+        self.assertNotIn("modelId", mismatch)
+
+    def test_malicious_model_values_never_leave_the_module(self):
+        event = self.hook_event("codex", {"hook_event_name": "PostToolUse", "session_id": "s1",
+                                          "model": SECRET})
+        self.assertNotIn("modelId", event)
+        self.assertNotIn(SECRET, json.dumps(event))
+        rec = {**record("s1", "active", "codex"), "modelId": SECRET}
+        self.assertNotIn(SECRET, json.dumps(self.load_dict(rec)))
+        out = summary([{**record("s2", "active", "codex"), "modelId": "gpt-6-sol"}],
+                      listing())
+        self.assertEqual(out["nativeJobs"][0]["modelLabel"], "GPT-6 Sol")
+        self.assertNotIn(SECRET, json.dumps(out))
+
+    def test_child_never_overwrites_root_model(self):
+        root = self.hook_event("antigravity", {"hook_event_name": "PreInvocation",
+                                               "conversationId": "r1", "modelName": "gemini-4-neon"})
+        child = self.hook_event("antigravity", {"hook_event_name": "PreInvocation",
+                                                "conversationId": "c1", "rootConversationId": "r1",
+                                                "modelName": "gemini-helium"}, NOW + 1)
+        state = native.reduce_event(native.reduce_event(None, root), child)
+        self.assertEqual(state["sessionId"], "r1")
+        self.assertEqual(state["modelId"], "gemini-4-neon")
+        self.assertEqual(state["state"], "active")
+
+    def test_child_before_parent_stays_generic_until_root_reports(self):
+        child = self.hook_event("antigravity", {"hook_event_name": "PreInvocation",
+                                                "conversationId": "c1", "rootConversationId": "r1",
+                                                "modelName": "gemini-helium"})
+        state = native.reduce_event(None, child)
+        self.assertNotIn("modelId", state)
+        root = self.hook_event("antigravity", {"hook_event_name": "Stop", "conversationId": "r1",
+                                               "fullyIdle": False, "modelName": "gemini-helium"},
+                               NOW + 2)
+        state = native.reduce_event(state, root)
+        self.assertEqual(state["modelId"], "gemini-helium")
+
+    def test_model_switch_and_missing_root_model_replace_stale_value(self):
+        steps = [("UserPromptSubmit", "gpt-6-sol"), ("PostToolUse", "gpt-6-luna"),
+                 ("UserPromptSubmit", "gpt-6-luna"), ("UserPromptSubmit", None)]
+        state = None
+        for step, (name, model) in enumerate(steps):
+            payload = {"hook_event_name": name, "session_id": "s1"}
+            if model:
+                payload["model"] = model
+            state = native.reduce_event(state, self.hook_event("codex", payload, NOW + step))
+            if step == 0:
+                self.assertEqual(state["modelId"], "gpt-6-sol")
+            if step == 1:
+                self.assertEqual(state["modelId"], "gpt-6-sol")
+            if step == 2:
+                self.assertEqual(state["modelId"], "gpt-6-luna")
+        self.assertIsNone(state["modelId"])
+        self.assertIsNone(native.model_of("codex", state["modelId"]))
+
+    def test_codex_child_or_ambiguous_callback_cannot_label_parent(self):
+        root = self.hook_event("codex", {"hook_event_name": "UserPromptSubmit",
+                                          "session_id": "s1", "model": "gpt-6-sol"})
+        for name in ("PostToolUse", "PermissionRequest", "UserPromptSubmit"):
+            child = self.hook_event("codex", {"hook_event_name": name,
+                                               "session_id": "s1", "agent_id": "child",
+                                               "model": "gpt-6-luna"}, NOW + 1)
+            self.assertNotIn("modelId", child)
+            self.assertEqual(native.reduce_event(root, child)["modelId"], "gpt-6-sol")
+            self.assertNotIn("modelId", native.reduce_event(None, child))
+        ambiguous = self.hook_event("codex", {"hook_event_name": "PostToolUse",
+                                                "session_id": "s1", "model": "gpt-6-luna"}, NOW + 1)
+        self.assertNotIn("modelId", ambiguous)
+        self.assertEqual(native.reduce_event(root, ambiguous)["modelId"], "gpt-6-sol")
+
+    def test_mid_turn_root_event_without_model_keeps_known_model(self):
+        start = self.hook_event("antigravity", {"hook_event_name": "PreInvocation",
+                                                "conversationId": "r1", "modelName": "gemini-4-neon"})
+        post = self.hook_event("antigravity", {"hook_event_name": "PostToolUse",
+                                               "conversationId": "r1"}, NOW + 1)
+        self.assertEqual(native.reduce_event(start, post)["modelId"], "gemini-4-neon")
+
+    def test_legacy_records_and_peers_without_model_decode_unchanged(self):
+        legacy = {"provider": "codex", "sessionId": "s1", "observedAt": NOW, "state": "active"}
+        self.assertEqual(self.load_dict(legacy), legacy)
+        out = summary([record("s1", "active", "codex")], listing())
+        self.assertEqual(set(out["nativeJobs"][0]), {"deviceLabel", "provider", "state"})
+        data = reply("running")
+        self.assertEqual(set(native.parse_peer(data, "Laptop")["nativeJobs"][0]),
+                         {"deviceLabel", "provider", "state"})
+
+    def test_peer_model_requires_matching_catalog_label(self):
+        data = reply("running")
+        job = data["nativeJobs"][0]
+        job.update(provider="antigravity", modelId="gemini-helium", modelLabel="Gemini Helium")
+        self.assertEqual(native.parse_peer(data, "Laptop")["nativeJobs"][0]["modelLabel"],
+                         "Gemini Helium")
+        for label in ("Gemini 4 Neon", "<img src=x>", 5, None):
+            job.update(modelLabel=label)
+            row = native.parse_peer(data, "Laptop")["nativeJobs"][0]
+            self.assertNotIn("modelId", row, label)
+            self.assertNotIn("modelLabel", row, label)
+        job.update(modelId="gemini-helium-ultra", modelLabel="Gemini Helium")
+        self.assertEqual(set(native.parse_peer(data, "Laptop")["nativeJobs"][0]),
+                         {"deviceLabel", "provider", "state"})
+        job.update(modelId=SECRET, modelLabel=SECRET)
+        self.assertNotIn(SECRET, json.dumps(native.parse_peer(data, "Laptop")))
+
+    def test_dedupe_keeps_counts_and_latest_model_per_session(self):
+        older = {**record("s1", "active", "codex", NOW), "modelId": "gpt-6-sol"}
+        newer = {**record("s1", "active", "codex", NOW + 5), "modelId": "gpt-6-luna"}
+        other = {**record("s2", "waiting", "codex", NOW), "modelId": "gpt-6-sol"}
+        out = summary([older, newer, other], listing())
+        self.assertEqual((out["nativeRunning"], out["nativeWaiting"]), (1, 1))
+        labels = sorted(j["modelLabel"] for j in out["nativeJobs"])
+        self.assertEqual(labels, ["GPT-6 Luna", "GPT-6 Sol"])
+        mixed = summary([newer, other], listing(managed("s1", "codex")),
+                        {"running": 1, "waiting": 0, "localRunning": 1, "localWaiting": 0})
+        self.assertEqual((mixed["running"], mixed["nativeRunning"], mixed["nativeWaiting"]), (1, 0, 1))
+        self.assertEqual([j["modelId"] for j in mixed["nativeJobs"]], ["gpt-6-sol"])
+
+    def test_store_round_trip_clears_model_on_new_root_turn(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}):
+            directory = native.state_dir()
+            native.store_event(directory, self.hook_event("codex", {
+                "hook_event_name": "UserPromptSubmit", "session_id": "s1", "model": "gpt-6-sol"}))
+            records, _ = native.read_hooks(directory, NOW)
+            self.assertEqual(records[0]["modelId"], "gpt-6-sol")
+            native.store_event(directory, self.hook_event("codex", {
+                "hook_event_name": "UserPromptSubmit", "session_id": "s1", "model": "gpt-7"}, NOW + 1))
+            records, _ = native.read_hooks(directory, NOW + 1)
+            self.assertNotIn("modelId", records[0])
+
+
+class QmlLabelMapping(unittest.TestCase):
+    """The QML trust boundary accepts exactly the same catalog as the helper."""
+
+    def test_qml_catalog_matches_python(self):
+        source = (SCRIPTS.parent / "Singletons/PaseoStatus.qml").read_text()
+        literal = source.split("readonly property var nativeModelCatalog: (", 1)[1]
+        catalog, _ = json.JSONDecoder().raw_decode(literal)
+        self.assertEqual(catalog, native.MODEL_LABELS)
 
 
 if __name__ == "__main__":

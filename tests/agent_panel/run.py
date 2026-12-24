@@ -495,11 +495,12 @@ ShellRoot {
         },
         () => state(20, 0, 0, many(20), 0, false, { activity: { nativeRunning: 1, nativeWaiting: 1, partial: true,
             nativeJobs: [{ deviceLabel: "Desktop", provider: "claude", state: "waiting" },
-                         { deviceLabel: "Desktop", provider: "codex", state: "running" },
+                         { deviceLabel: "Desktop", provider: "codex", state: "running", modelId: "gpt-6.2-sol", modelLabel: "GPT-6.2 Sol" },
                          { deviceLabel: "Desktop", provider: "intruder", state: "running" }] } }),
         () => {
             check(PaseoStatus.activityJobs.length === 20 && PaseoStatus.nativeJobs.length === 2, "20 + 2 listed");
-            check(text("note") === "List may be incomplete", "native coverage remains explicit: " + text("note"));
+            check(text("note") === "", "complete tracked list: " + text("note"));
+            check(text("coverageButton") === "Tracked activity", "native scope remains explicit");
             if (!panel.expanded) click("more");
         },
         () => {
@@ -507,11 +508,24 @@ ShellRoot {
             check(paseoRow && waits && runs && !find(panel, "job22"), "all 22 rows exist");
             check(paseoRow.usable, "Paseo rows stay clickable");
             check(!waits.usable && !runs.usable && !waits.activeFocusOnTab, "native rows are inert");
-            check(job(20) === "Claude Code (native) Waiting · Desktop", "native row: " + job(20));
+            check(job(20) === "Claude Code (native) Waiting · Desktop", "legacy native row: " + job(20));
+            check(job(21) === "GPT-6.2 Sol (native) Desktop", "exact native model: " + job(21));
             check(panel.waitingJobs.length === 0, "no review target for a native row");
             waits.activate();
             check(PaseoStatus.review === null && !PaseoStatus.opening, "native activate does nothing");
             click("more");
+        },
+        () => state(0, 0, 0, [], 0, false, {activity: {nativeRunning: 3, nativeWaiting: 0, partial: true,
+            nativeJobs: [
+                {deviceLabel: "Laptop", provider: "antigravity", state: "running", modelId: "gemini-4-hydrogen-low", modelLabel: "Gemini 4 Hydrogen (low)"},
+                {deviceLabel: "Desktop", provider: "codex", state: "running", modelId: "gpt-6-luna", modelLabel: "Arbitrary private text"},
+                {deviceLabel: "Desktop", provider: "codex", state: "running", modelId: "gemini-helium", modelLabel: "Gemini Helium"} ]}}),
+        () => {
+            check(PaseoStatus.nativeJobs.length === 3, "three native models accepted");
+            check(PaseoStatus.nativeJobs[0].model === "Gemini 4 Hydrogen (low) (native)", "remote exact model");
+            check(PaseoStatus.nativeJobs[1].model === "Codex (native)", "wrong label falls back");
+            check(PaseoStatus.nativeJobs[2].model === "Codex (native)", "cross-provider ID falls back");
+            check(fits(), "native model rows do not overlap");
         },
         () => state(3, 1, 0, [j(longModel, "infrastructure-reviewer", "remote", "waiting"),
             j("unknown", "documentation-writer"), j("Opus 4.6", "", "remote")], 0, true),
@@ -521,7 +535,7 @@ ShellRoot {
             shot("unknown-long");
         },
         () => state(2, 0, 0, [], 0, true),
-        () => { check(ledger() === "||Model details unavailable", "no details: " + ledger()); shot("no-details"); },
+        () => { check(ledger() === "||List may be incomplete", "no details: " + ledger()); shot("no-details"); },
         () => state(0, 1, 0, [j("Opus 4.6", "plan", "local", "waiting")]),
         () => check(ledger() === "Opus 4.6 plan Waiting · Local|||", "waiting only: " + ledger()),
         () => { state(5, 0, 0, many(5)); panel.expanded = true; },
@@ -538,6 +552,38 @@ ShellRoot {
         () => {
             check(panel.headline === "1+? running" && PaseoStatus.badgeLabel === "1+?", "withheld native lower bound must not look exact");
         },
+        () => check(text("note") === "List may be incomplete", "withheld job warning"),
+        () => state(1, 0, 0, many(1), 0, false, {remotePartial: true}),
+        () => check(text("note") === "List may be incomplete", "remote coverage warning"),
+        () => state(1, 0, 0, many(1), 0, false, {activity: {nativePeerUnavailable: true, partial: true}}),
+        () => check(text("note") === "List may be incomplete", "unavailable native peer warning"),
+        () => state(2, 0, 0, many(1)),
+        () => check(text("note") === "List may be incomplete", "count mismatch warning"),
+        () => state(0, 0, 0, [], 0, false, {activity: {partial: true, coverage: [
+            {device: "Desktop", provider: "codex", reason: "stale_observation"},
+            {device: "Laptop", provider: "claude", reason: "source_unavailable"},
+            {device: "Desktop", provider: "antigravity", reason: "no_hook_data"}
+        ]}}),
+        () => {
+            check(text("nativeIssue") === "Native source incomplete", "idle stale and failed sources stay visible");
+            check(!show("coverageDetails"), "coverage diagnostics start collapsed");
+            find(panel, "coverageButton").forceActiveFocus();
+            events.keyClick(Qt.Key_Return, Qt.NoModifier, -1);
+        },
+        () => {
+            check(show("coverageDetails"), "coverage diagnostics open from keyboard while idle");
+            check(PaseoStatus.nativeCoverage.join("|") === "Desktop · Codex: Observation stale|Laptop · Claude Code: Source unavailable|Desktop · Antigravity: No hook observations",
+                "coverage keeps source reasons distinct");
+            state(0, 0, 0, [], 0, false, {activity: {partial: true, coverage: [
+                {device: "Desktop", provider: "codex", reason: "surfaces_unverified"},
+                {device: "Desktop", provider: "antigravity", reason: "no_hook_data"}
+            ]}});
+        },
+        () => {
+            check(!show("nativeIssue") && !show("idleListWarning"), "scope without a source failure stays quiet");
+            click("coverageButton");
+        },
+        () => check(!show("coverageDetails"), "coverage disclosure closes"),
         () => state(0, 0, 0, []),
         () => check(PaseoStatus.badgeLabel === "0", "partial clears when withheld jobs clear"),
         () => { state(5, 0, 0, many(5)); panel.expanded = true; },

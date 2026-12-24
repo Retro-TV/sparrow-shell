@@ -1,6 +1,7 @@
 /* Pure launcher ranking: which mode a query is in and what rows it shows.
- * Order in "all" mode: open windows, apps whose name starts with the query,
- * settings, other apps. An empty query stays apps only. */
+ * Order in "all" mode: apps whose name starts with the query, apps whose name
+ * contains every query word, open windows, settings, other apps. Installed
+ * apps win over window titles and settings. An empty query stays apps only. */
 
 var PREFIXES = [["w ", "windows"], ["s ", "settings"], ["cb ", "clipboard"], ["t ", "timers"]];
 var WINDOW_LIMIT = 3;
@@ -79,10 +80,13 @@ function build(input) {
 
     var lower = term.toLowerCase();
     var starts = function (e) { return String(e.name || "").toLowerCase().indexOf(lower) === 0; };
-    return windows.slice(0, WINDOW_LIMIT).map(win)
-        .concat(apps.filter(starts).map(app))
+    // Name only: keywords and window titles must not promote an app over a real name match.
+    var named = function (e) { return !starts(e) && containsAll(String(e.name || ""), term); };
+    return apps.filter(starts).map(app)
+        .concat(apps.filter(named).map(app))
+        .concat(windows.slice(0, WINDOW_LIMIT).map(win))
         .concat(term.length < 2 ? [] : settings.slice(0, SETTING_LIMIT).map(setting))
-        .concat(apps.filter(function (e) { return !starts(e); }).map(app));
+        .concat(apps.filter(function (e) { return !starts(e) && !named(e); }).map(app));
 }
 
 if (typeof module !== "undefined" && module.exports)

@@ -576,11 +576,13 @@ ShellRoot {
                 "coverage keeps source reasons distinct");
             state(0, 0, 0, [], 0, false, {activity: {partial: true, coverage: [
                 {device: "Desktop", provider: "codex", reason: "surfaces_unverified"},
-                {device: "Desktop", provider: "antigravity", reason: "no_hook_data"}
+                {device: "Desktop", provider: "antigravity", reason: "historical_stale_observation"}
             ]}});
         },
         () => {
             check(!show("nativeIssue") && !show("idleListWarning"), "scope without a source failure stays quiet");
+            check(PaseoStatus.nativeCoverage.includes("Desktop · Antigravity: Historical stale observation"),
+                "historical stale stays visible in diagnostics");
             click("coverageButton");
         },
         () => check(!show("coverageDetails"), "coverage disclosure closes"),

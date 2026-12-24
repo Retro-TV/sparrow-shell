@@ -559,6 +559,7 @@ Singleton {
                 not_installed: "Source not installed",
                 source_unavailable: "Source unavailable",
                 stale_observation: "Observation stale",
+                historical_stale_observation: "Historical stale observation",
                 paseo_identity_unverified: "Paseo identity unverified",
                 no_remote_feed: "No native feed"
             };

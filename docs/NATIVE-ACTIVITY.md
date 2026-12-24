@@ -26,7 +26,8 @@ come from the Paseo host registry only when they are `desktop`, `laptop` or
 `sparrow`. The block holds no session IDs, hostnames, paths or titles.
 
 `reason` is one of `surfaces_unverified`, `no_hook_data`, `not_installed`,
-`source_unavailable`, `stale_observation`, `paseo_identity_unverified`,
+`source_unavailable`, `stale_observation`, `historical_stale_observation`,
+`paseo_identity_unverified`,
 `no_remote_feed`.
 
 ## Deduplication
@@ -149,7 +150,12 @@ but cannot mark that root idle.
 State is one mode-0600 file per session in `$XDG_RUNTIME_DIR/sparrow-activity/`
 (mode 0700), holding provider, session ID, state and time. Without a known owner
 process, `active` expires to `stale` after 10 minutes and `waiting` after 1 hour.
-A tool call longer than that therefore drops out until its next event. Codex
+A tool call longer than that therefore drops out until its next event. Beyond
+one hour, an expired active or waiting hook observation without owner or terminal
+evidence remains unknown and appears as **Historical stale observation** in
+coverage details, without an inline failure warning. This classification does
+not change the stored record or its existing retention policy. Current stale
+observations and source failures still warn. Codex
 automatic compaction preserves the preceding turn state and observation time.
 
 ## External consumers

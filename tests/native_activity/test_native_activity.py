@@ -254,6 +254,30 @@ class Store(unittest.TestCase):
         self.assertEqual(native.read_hooks(directory, records_now + 90000)[0], [])
         self.assertEqual(list(directory.glob("*.json")), [])
 
+    def test_hook_history_preserves_unknown_and_current_stale_takes_precedence(self):
+        directory = native.state_dir()
+        for state in ("active", "waiting"):
+            native.store_event(directory, record(state, state, "antigravity", NOW))
+        files = {path: path.read_bytes() for path in directory.glob("*.json")}
+        at_boundary, _ = native.read_hooks(directory, NOW + 3600)
+        self.assertEqual({r["state"] for r in at_boundary}, {"stale", "waiting"})
+        aged, sources = native.read_hooks(directory, NOW + 3601)
+        self.assertEqual([(r["state"], r["historicalStale"]) for r in aged],
+                         [("unknown", True), ("unknown", True)])
+        self.assertEqual({p: p.read_bytes() for p in directory.glob("*.json")}, files)
+        data = summary(aged, listing(), sources={**sources, "claude": "ok"})
+        self.assertEqual((data["nativeRunning"], data["nativeWaiting"], data["nativeWithheld"]), (0, 0, 0))
+        self.assertEqual(next(c["reason"] for c in data["coverage"] if c["provider"] == "antigravity"),
+                         "historical_stale_observation")
+        current = summary(aged + [record("current", "stale", "antigravity", NOW + 2000)],
+                          listing(), sources={**sources, "claude": "ok"})
+        self.assertEqual(next(c["reason"] for c in current["coverage"] if c["provider"] == "antigravity"),
+                         "stale_observation")
+        ambiguous = summary(aged + [record("current-active", "active", "antigravity", NOW + 3500)],
+                            listing(managed(None, "antigravity")), sources={**sources, "claude": "ok"})
+        self.assertEqual(next(c["reason"] for c in ambiguous["coverage"] if c["provider"] == "antigravity"),
+                         "paseo_identity_unverified")
+
     def test_malformed_private_record_cannot_break_snapshot_or_retain_extra_fields(self):
         self.hook({"hook_event_name": "UserPromptSubmit", "session_id": "s1"})
         directory = native.state_dir()
@@ -315,6 +339,13 @@ class Peer(unittest.TestCase):
         self.assertEqual([j["deviceLabel"] for j in out["nativeJobs"]], ["Laptop", "Desktop", "Laptop"])
         self.assertEqual([c["reason"] for c in out["coverage"] if c["device"] == "Laptop"],
                          ["surfaces_unverified", "no_hook_data", "no_hook_data"])
+
+    def test_peer_preserves_historical_stale_reason(self):
+        data = reply()
+        row = next(c for c in data["coverage"] if c["provider"] == "antigravity")
+        row.update(native="partial", reason="historical_stale_observation")
+        out, _ = self.merged(data)
+        self.assertIn({"device": "Laptop", **row}, out["coverage"])
 
     def test_separate_snapshots_never_accumulate_peer_counts(self):
         data = reply("running")

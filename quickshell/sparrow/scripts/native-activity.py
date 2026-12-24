@@ -260,7 +260,9 @@ def summarize(*, host: str, label: str, paseo: Dict[str, Any], native: List[Dict
     merged = merge(native, managed, host, complete)
     counted = {state: sum(r["state"] == state for r in merged["counted"])
                for state in ("active", "waiting")}
-    stale = {r["provider"] for r in merged["records"] if r.get("state") in ("stale", "unknown")}
+    historical = {r["provider"] for r in merged["records"] if r.get("historicalStale")}
+    stale = {r["provider"] for r in merged["records"]
+             if r.get("state") in ("stale", "unknown") and not r.get("historicalStale")}
 
     coverage = []
     for provider in PROVIDERS:
@@ -272,6 +274,8 @@ def summarize(*, host: str, label: str, paseo: Dict[str, Any], native: List[Dict
             reason = "stale_observation"
         elif status == "ok" and provider in merged["ambiguous"]:
             reason = "paseo_identity_unverified"
+        elif status == "ok" and provider in historical:
+            reason = "historical_stale_observation"
         coverage.append({"device": label, "provider": provider, "native": state, "reason": reason})
 
     def number(key: str) -> int:
@@ -333,7 +337,7 @@ PEER_TIMEOUT = 4.5
 MAX_PEER_OUTPUT = 64 * 1024
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
 PEER_REASONS = ("surfaces_unverified", "no_hook_data", "not_installed", "source_unavailable",
-                "stale_observation", "paseo_identity_unverified")
+                "stale_observation", "historical_stale_observation", "paseo_identity_unverified")
 
 
 def config_path() -> Path:
@@ -653,7 +657,12 @@ def read_hooks(directory: Optional[Path], now: float) -> Tuple[List[Dict[str, An
             path.unlink(missing_ok=True)
             continue
         status[record["provider"]] = "ok"
-        record["state"] = current_state(record, now, owner_alive(record))
+        alive = owner_alive(record)
+        record["state"] = current_state(record, now, alive)
+        if record["state"] == "stale" and alive is None and now - record["observedAt"] > WAITING_TTL:
+            # This is an old observation with no terminal event, not an idle session.
+            record["state"] = "unknown"
+            record["historicalStale"] = True
         records.append(record)
     return records[:MAX_RECORDS], status
 

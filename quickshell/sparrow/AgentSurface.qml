@@ -84,6 +84,7 @@ PillSurface {
     readonly property real jobHeight: Math.round(20 * root.s)
     property bool expanded: false
     property bool coverageExpanded: false
+    readonly property bool diagnosticsAvailable: PaseoStatus.nativeObservationIssue || PaseoStatus.ledgerPartial
     onReadyChanged: if (!ready) coverageExpanded = false
     readonly property bool expandable: jobs.length > 3
     onExpandableChanged: if (!expandable) expanded = false
@@ -429,31 +430,20 @@ PillSurface {
             }
         }
 
-        Row {
+        Label {
+            objectName: "nativeIssue"
             width: parent.width
-            visible: root.ready && !PaseoStatus.locked && !root.reviewing
-                && (PaseoStatus.nativeScopeLimited || PaseoStatus.nativeObservationIssue)
-            spacing: Math.round(6 * root.s)
-
-            ActionButton {
-                id: coverageButton
-                objectName: "coverageButton"
-                s: root.s
-                compact: true
-                variant: "ghost"
-                text: "Tracked activity"
-                Accessible.name: root.coverageExpanded ? "Hide coverage details" : "Show coverage details"
-                Accessible.description: "Only observed native jobs are shown. Some app surfaces are unverified."
+            visible: root.ready && !PaseoStatus.locked && !root.reviewing && PaseoStatus.nativeObservationIssue
+            text: "Native source incomplete"
+            color: Theme.danger
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: root.coverageExpanded ? "Hide coverage details" : "Show coverage details"
+            Keys.onReturnPressed: root.coverageExpanded = !root.coverageExpanded
+            Keys.onSpacePressed: root.coverageExpanded = !root.coverageExpanded
+            MouseArea {
+                anchors.fill: parent
                 onClicked: root.coverageExpanded = !root.coverageExpanded
-            }
-
-            Label {
-                objectName: "nativeIssue"
-                anchors.verticalCenter: coverageButton.verticalCenter
-                width: parent.width - coverageButton.width - parent.spacing
-                visible: PaseoStatus.nativeObservationIssue
-                text: "Native source incomplete"
-                color: Theme.danger
             }
         }
 
@@ -462,7 +452,7 @@ PillSurface {
             objectName: "coverageDetails"
             width: parent.width
             visible: root.ready && !PaseoStatus.locked && !root.reviewing && root.coverageExpanded
-                && (PaseoStatus.nativeScopeLimited || PaseoStatus.nativeObservationIssue)
+                && root.diagnosticsAvailable
             contentHeight: coverageLines.height
             height: Math.min(contentHeight, Math.round(110 * root.s))
             clip: true
@@ -502,6 +492,15 @@ PillSurface {
             width: parent.width
             visible: root.ready && !PaseoStatus.locked && !root.ledgerShown && PaseoStatus.ledgerPartial
             text: "List may be incomplete"
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: root.coverageExpanded ? "Hide coverage details" : "Show coverage details"
+            Keys.onReturnPressed: root.coverageExpanded = !root.coverageExpanded
+            Keys.onSpacePressed: root.coverageExpanded = !root.coverageExpanded
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.coverageExpanded = !root.coverageExpanded
+            }
         }
 
         Item {

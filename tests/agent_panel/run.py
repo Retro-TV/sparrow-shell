@@ -500,7 +500,8 @@ ShellRoot {
         () => {
             check(PaseoStatus.activityJobs.length === 20 && PaseoStatus.nativeJobs.length === 2, "20 + 2 listed");
             check(text("note") === "", "complete tracked list: " + text("note"));
-            check(text("coverageButton") === "Tracked activity", "native scope remains explicit");
+            check(!find(panel, "coverageButton"), "no permanent tracked-activity button in normal view");
+            check(!show("nativeIssue") && !show("coverageDetails"), "clean normal view has no native warning or diagnostics");
             if (!panel.expanded) click("more");
         },
         () => {
@@ -567,7 +568,7 @@ ShellRoot {
         () => {
             check(text("nativeIssue") === "Native source incomplete", "idle stale and failed sources stay visible");
             check(!show("coverageDetails"), "coverage diagnostics start collapsed");
-            find(panel, "coverageButton").forceActiveFocus();
+            find(panel, "nativeIssue").forceActiveFocus();
             events.keyClick(Qt.Key_Return, Qt.NoModifier, -1);
         },
         () => {
@@ -583,7 +584,12 @@ ShellRoot {
             check(!show("nativeIssue") && !show("idleListWarning"), "scope without a source failure stays quiet");
             check(PaseoStatus.nativeCoverage.includes("Desktop · Antigravity: Historical stale observation"),
                 "historical stale stays visible in diagnostics");
-            click("coverageButton");
+            check(!find(panel, "coverageButton"), "still no permanent button after source issue clears");
+            state(0, 0, 0, [], 0, false, {activity: {partial: true, coverage: [
+                {device: "Desktop", provider: "codex", reason: "source_unavailable"}]}});
+        },
+        () => {
+            click("nativeIssue");
         },
         () => check(!show("coverageDetails"), "coverage disclosure closes"),
         () => state(0, 0, 0, []),

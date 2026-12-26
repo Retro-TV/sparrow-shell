@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Widgets
 import Quickshell.Services.Pipewire
 import "Singletons"
 
@@ -14,33 +13,6 @@ Item {
     property bool flashing: false
     property string kind: "volume"
     property bool armed: false
-    property bool dirty: false
-    property bool cooling: false
-    property int holdExtends: 0
-
-    /**
-     * The player the current flash speaks for. Normally the active source, but an
-     * announce can point it at another player that just started, so a video over
-     * your music still gets its own flash without stealing the surface.
-     */
-    property var pendingSubject: null
-    readonly property var subject: pendingSubject ? pendingSubject : Players.active
-    readonly property bool subjectHas: subject !== null
-    readonly property bool subjectPlaying: subjectHas && subject.isPlaying
-    readonly property string subjectTitle: subjectHas ? Players.refineTitle(subject, subject.trackTitle || Players.labelOf(subject)) : ""
-    readonly property string subjectArtist: subjectHas ? Theme.joinArtists(subject.trackArtists, subject.trackArtist) : ""
-    readonly property string subjectIcon: subjectHas ? Players.appIconFor(subject) : ""
-
-    /** Subject art, live so a cover that lands a beat after the title still resolves; the key forces a reload when a browser reuses one file path. */
-    readonly property string liveArt: {
-        if (!subjectHas)
-            return "";
-        var u = Players.artUrlFor(subject);
-        if (!u)
-            return "";
-        return u.indexOf("file:") === 0 ? u + "#" + Players.keyFor(subject) : u;
-    }
-
     readonly property real brightness: Backlight.brightness
     property bool recordStarted: false
 
@@ -52,8 +24,8 @@ Item {
     readonly property real micVolume: micSource && micSource.audio ? Math.max(0, Math.min(1, micSource.audio.volume)) : 0
 
     readonly property real desiredW: kind === "workspace" ? Math.max(120 * s, wsIndicator.implicitWidth + 40 * s)
-        : (kind === "track" ? 344 * s : (kind === "record" ? 256 * s : 248 * s))
-    readonly property real desiredH: kind === "track" ? 64 * s : 44 * s
+        : (kind === "record" ? 256 * s : 248 * s)
+    readonly property real desiredH: 44 * s
 
     /**
      * Active workspace name on this monitor. Any switch (Super+arrow,
@@ -72,30 +44,7 @@ Item {
     onActiveWsNameChanged: if (activeWsName.length > 0 && !expanded) flash("workspace");
 
     /**
-     * Wait for the track to settle before flashing. Hovering the YouTube grid
-     * autoplays a preview per thumbnail, so the active player's metadata churns
-     * as the cursor moves; the settle timer collapses that storm into the one
-     * track that actually sticks.
-     */
-    /**
-     * Leading-edge throttle. The first change flashes at once so a real track
-     * switch feels instant, then the cooldown mutes the burst that hovering the
-     * YouTube grid throws off. Anything that lands during the cooldown, or while
-     * the OSD is suppressed (a surface open, the pill pinned), stays `dirty` and
-     * fires when the gate opens, so the deferred player flash still replays.
-     */
-    function tryShow() {
-        if (cooling)
-            return;
-        if (flash("track")) {
-            dirty = false;
-            cooling = true;
-            cooldownTimer.restart();
-        }
-    }
-
-    /**
-     * Every pill carries its own Osd but the volume/track/battery signals are
+     * Every pill carries its own Osd but the volume/battery signals are
      * global, so without this gate one keypress flashes every monitor at once.
      * Workspace flashes skip it: those are already keyed to this screen's own
      * active workspace.
@@ -109,10 +58,9 @@ Item {
             return false;
         if (which !== "workspace" && !onFocusedMonitor)
             return false;
-        if (which === "track" && flashing && (kind === "volume" || kind === "brightness"))
+        // Media metadata is display-only in the manually opened media surface.
+        if (["volume", "microphone", "brightness", "workspace", "battery", "record"].indexOf(which) < 0)
             return false;
-        if (which === "track")
-            holdExtends = 0;
         kind = which;
         flashing = true;
         hideTimer.interval = (which === "battery" || which === "record") ? 2000 : 1800;
@@ -124,13 +72,8 @@ Item {
         if (suppressed) {
             hideTimer.stop();
             flashing = false;
-        } else if (dirty) {
-            tryShow();
         }
     }
-
-    /** A track announce that lost to live hardware feedback replays once the bar clears. */
-    onFlashingChanged: if (!flashing && dirty) tryShow()
 
     Timer {
         interval: 1500
@@ -139,32 +82,9 @@ Item {
     }
 
     Timer {
-        id: cooldownTimer
-        interval: 1500
-        onTriggered: {
-            root.cooling = false;
-            if (root.dirty)
-                root.tryShow();
-        }
-    }
-
-    /**
-     * Hold a track flash open until its cover decodes, so a cold remote thumbnail
-     * that arrives after the base window still gets seen. Capped so a dead art url
-     * never pins the OSD.
-     */
-    Timer {
         id: hideTimer
         interval: 1800
-        onTriggered: {
-            if (root.kind === "track" && cover.status !== Image.Ready && root.liveArt.length > 0 && root.holdExtends < 5) {
-                root.holdExtends++;
-                hideTimer.interval = 350;
-                hideTimer.restart();
-            } else {
-                root.flashing = false;
-            }
-        }
+        onTriggered: root.flashing = false
     }
 
     PwObjectTracker {
@@ -178,15 +98,6 @@ Item {
     AudioOsdGate {
         node: root.micSource
         onChanged: root.flash("microphone")
-    }
-
-    Connections {
-        target: Players
-        function onAnnounce(player) {
-            root.pendingSubject = player;
-            root.dirty = true;
-            root.tryShow();
-        }
     }
 
     Connections {
@@ -317,115 +228,6 @@ Item {
                 color: root.micMuted ? Theme.vermDim : Theme.vermLit
                 Behavior on width { NumberAnimation { duration: Motion.fast } }
                 Behavior on color { ColorAnimation { duration: Motion.fast } }
-            }
-        }
-    }
-
-    Item {
-        id: trackRow
-        anchors.fill: parent
-        opacity: root.kind === "track" ? 1 : 0
-        visible: opacity > 0.01
-        Behavior on opacity { NumberAnimation { duration: 150 } }
-
-        ClippingRectangle {
-            id: coverBox
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            width: 44 * root.s
-            height: 44 * root.s
-            radius: 9 * root.s
-            color: Theme.tileBg
-
-            Image {
-                id: cover
-                anchors.fill: parent
-                source: root.liveArt
-                sourceSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                cache: String(source).indexOf("file:") !== 0
-                opacity: status === Image.Ready ? 1 : 0
-                /** Art that arrives late still earns a moment on screen, so a cover
-                 *  decoded near the end of the flash is actually seen. */
-                onStatusChanged: if (status === Image.Ready && root.flashing && root.kind === "track") {
-                    hideTimer.interval = 1300;
-                    hideTimer.restart();
-                }
-            }
-            GlyphIcon {
-                anchors.centerIn: parent
-                width: parent.width * 0.42
-                height: width
-                name: "music"
-                color: Theme.subtle
-                visible: cover.status !== Image.Ready
-            }
-
-            /** The source's own app icon, sat as a small badge on the art corner. */
-            Rectangle {
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.margins: 3 * root.s
-                width: 18 * root.s
-                height: 18 * root.s
-                radius: width / 2
-                color: Qt.alpha(Theme.cardBot, 0.8)
-                visible: srcIcon.status === Image.Ready
-
-                Image {
-                    id: srcIcon
-                    anchors.centerIn: parent
-                    width: 12 * root.s
-                    height: 12 * root.s
-                    sourceSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
-                    fillMode: Image.PreserveAspectFit
-                    // Icon providers build QPixmaps; doing that on the loader thread crashes Quickshell.
-                    asynchronous: String(source).indexOf("image://") !== 0
-                    smooth: true
-                    source: root.subjectIcon
-                }
-            }
-        }
-
-        GlyphIcon {
-            id: trackCtrl
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: 18 * root.s
-            height: 18 * root.s
-            name: root.subjectPlaying ? "play" : "pause"
-            color: root.subjectPlaying ? Theme.vermLit : Theme.iconDim
-        }
-
-        Column {
-            anchors.left: coverBox.right
-            anchors.leftMargin: 12 * root.s
-            anchors.right: trackCtrl.left
-            anchors.rightMargin: 12 * root.s
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 3 * root.s
-
-            Text {
-                width: parent.width
-                text: root.subjectHas ? root.subjectTitle : "Nothing playing"
-                color: Theme.cream
-                font.family: Theme.font
-                font.pixelSize: 14 * root.s
-                font.weight: Font.DemiBold
-                maximumLineCount: 1
-                elide: Text.ElideRight
-            }
-
-            Text {
-                width: parent.width
-                text: root.subjectArtist
-                color: Theme.dim
-                font.family: Theme.font
-                font.pixelSize: 11 * root.s
-                maximumLineCount: 1
-                elide: Text.ElideRight
-                visible: text.length > 0
             }
         }
     }

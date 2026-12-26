@@ -5,6 +5,7 @@ Usage: run_smoke.py [directory-for-screenshots]
        run_smoke.py --shell   (load the real shell.qml and drive its IPC)
        run_smoke.py --shell-storm   (rapid IPC switching through the real shell.qml)
        run_smoke.py --motion [directory]   (step the real Pill's morph by hand)
+       run_smoke.py --media-osd  (media metadata must never flash the OSD)
 """
 import json
 import os
@@ -133,7 +134,8 @@ def main() -> int:
         runtime = root / "runtime"
         shutil.copytree(REPO / "quickshell/sparrow", runtime,
                         ignore=shutil.ignore_patterns("__pycache__"))
-        entry = "motion.qml" if "--motion" in sys.argv else "smoke.qml"
+        entry = ("media_osd.qml" if "--media-osd" in sys.argv else
+                 "motion.qml" if "--motion" in sys.argv else "smoke.qml")
         shutil.copy(REPO / "tests/pill" / entry, runtime / entry)
         # The offscreen platform has no layer-shell; the tray menu needs one.
         (runtime / "Tray.qml").write_text(
@@ -208,7 +210,7 @@ Item {
         broken += re.findall(CRASH, log)
         for line in broken:
             print("BROKEN " + line)
-        return 0 if re.search(r"PILL_(SMOKE|MOTION)_PASS", log) and not broken else 1
+        return 0 if re.search(r"PILL_(SMOKE|MOTION|MEDIA_OSD)_PASS", log) and not broken else 1
 
 
 if __name__ == "__main__":
